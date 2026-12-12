@@ -1871,7 +1871,17 @@ scope is the flash-only boundary of §2.3 (no `rtc-bkp.bin`).
   sweep produces a changing 101-point trace about 5 s after
   `resume` (before the first trace, `data 0` reports `Trace
   unavailable`), and `capture` returned a non-empty
-  framebuffer. **Item 7 (partial):** `save 6` while sweeping
+  framebuffer. The owner confirms the live sweep screen is
+  visible on the unit under v2 (2026-12-12), so the panel,
+  backlight DAC, and draw path all work on silicon; a code
+  review note for the next image: the Embassy board never
+  configures PA15 `LCD_RESET` as an output (`gpio.rs` only
+  writes BSRR through `Pin::set_high`), unlike the retained
+  static pin table (`board.h:149` output). The panel still
+  initializes because the pin's reset state leaves RSTB
+  inactive and the init sequence begins with `SWRESET`;
+  driving the pin properly is a robustness fix, not a bench
+  blocker. **Item 7 (partial):** `save 6` while sweeping
   returned cleanly and sweeps continued; the erase-stall
   timing itself was not instrumented. `sd_list` reported
   `err: no card` (no card inserted). Items 3, 4, 5, 6, 8
