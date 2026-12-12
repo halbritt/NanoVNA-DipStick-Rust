@@ -220,8 +220,11 @@ fn main() -> ! {
     clock::after_init(); // PRFTBE, I2C1SW=SYSCLK, TIM2, NVIC table, RTC calendar
     // M3 pin/bus setup under the startup mask, mirroring the retained
     // boardInit pin table + i2c_start order (board_glue.c C main):
-    // PB8/PB9 AF4 + I2C1 init timing, PB12/PB13/PB15 AF5 for I2S2.
+    // PA15 LCD_RESET output + SPI1 bus pins with both chip selects
+    // driven deasserted, PB8/PB9 AF4 + I2C1 init timing,
+    // PB12/PB13/PB15 AF5 for I2S2.
     // The audio DMA itself starts later, from BoardAudio::start.
+    nanovna_h4_embassy::gpio::init_board_pins();
     nanovna_h4_embassy::i2c::init(peripherals.PB8.reborrow(), peripherals.PB9.reborrow());
     nanovna_h4_embassy::audio::init_pins(
         peripherals.PB12.reborrow(),

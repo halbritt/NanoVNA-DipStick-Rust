@@ -79,6 +79,31 @@ pub(crate) fn init_spi_bus_pins() {
     }
 }
 
+/// PA15 LCD_RESET at its `board.h` static mode: output push-pull
+/// (`board.h:149,165`), 100 MHz speed field 3 (`board.h:181`),
+/// pull-down (`board.h:197`), AF0 (`board.h:229`), ODR preset high
+/// before the mode switch so the panel starts out of reset
+/// (`board.h:213`). Without this the pin keeps its reset mode
+/// (JTDI alternate) and `Pin::set_high` only writes BSRR, so the
+/// `Lcd::init` reset pulse never reaches the panel.
+fn init_lcd_reset_pin() {
+    enable_clock(GPIOA);
+    set_pad(GPIOA, 15, true);
+    set_mode(GPIOA, 15, 1, 2, Some(0), 3);
+}
+
+/// The retained `boardInit` static-drive pins that no other Embassy
+/// setup step owns, applied once under the startup mask in `main`
+/// (see the pin-mode audit in this board's README): PA15 LCD_RESET
+/// as above, and the SPI1 bus pins (PB3-PB7/PB11) so both chip
+/// selects are driven deasserted from board setup instead of only
+/// from the later `Spi1Dma::new`, which keeps calling
+/// `init_spi_bus_pins` idempotently.
+pub fn init_board_pins() {
+    init_lcd_reset_pin();
+    init_spi_bus_pins();
+}
+
 /// A board GPIO pin identified by the retained id encoding
 /// (GPIOA pin n is `n`, GPIOB pin n is `16 + n`).
 pub struct Pin(pub u8);
