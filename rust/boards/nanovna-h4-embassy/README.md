@@ -550,3 +550,43 @@ Hardware stays blocked. M8 still owes the whole bench list (DFU,
 USB on real hosts, I2S and I2C waveforms, audio latency, stack paint
 after soak, save-while-sweeping and OSLT accuracy), and no cell in
 `docs/rust-port/MATRIX.md` moved for M7.
+
+## Pin-mode audit vs retained `board.h` (M8 follow-up)
+
+Every GPIOA/GPIOB pin of the retained static table
+(`NANOVNA_STM32_F303/board.h` VAL_GPIOA_* `:134-229`, VAL_GPIOB_*
+`:250-345`; all retained OTYPER fields are push-pull) checked against
+this board. "Reset" is the F303 GPIO reset state (input floating,
+except the debug/JTAG pins). Verdicts: **ok** = Embassy configures an
+equivalent mode, **changed** = fixed by `gpio::init_board_pins()`
+from `main` under the startup mask, **justified** = differs with no
+functional risk (never read, no external driver to fight, or an
+Embassy HAL owns the pin).
+
+| Pin | Retained (board.h) | Embassy | Verdict |
+|---|---|---|---|
+| PA0 free | input, PD, 2M (`:134,166,182`) | not configured (reset input); no code reads PA0 | justified: unread input, pull has no reader |
+| PA1/2/3 buttons | input, PD, 2M (`:135-137,183-185`) | `exti.rs` `Inputs::new` sets `InputPullDown` per pin before enabling EXTI 1-3; read live in `stubs.rs` `buttons` | ok |
+| PA4 VBUS | input, PU (`:138,186`) | not configured (reset input, same mode); no code reads PA4 (USB FS has no VBUS sense here) | justified: mode matches, pull unread |
+| PA5 DAC2 backlight | analog, float (`:139,187`) | `dac.rs:60` sets `Analog` in `DacPort::init`, before `CR EN2` (`:61`), on the first backlight write in boot | ok: analog precedes DAC enable |
+| PA6 XP / PA7 YP | analog, float (`:140-141,188-189`) | dynamically reconfigured by vna-core touch (`ui/input.rs` `touch_prepare_sense`/`touch_check` via `Pin::configure` in `gpio.rs`); `touch_prepare_sense` runs in `vna_app::boot` before the touch timer and watchdog start | ok: dynamic config covers the static start state; before it the pins are hi-z inputs on a passive panel and are never sampled |
+| PA8 MCO | alternate AF0, PU, 100M (`:142,174,190,222`) + `STM32_MCOSEL_PLLDIV2` (`mcuconf.h:52`) | not configured; `clock::embassy_config` sets no MCO source | justified: no consumer on H4 (codec MCLK is Si5351 CLK2, `vna-drivers/src/si5351/mod.rs:12`); AF alone without an RCC MCO source drives nothing, and enabling the RCC source would be a clock change, not a pin fix |
+| PA9/PA10 USART1 | alternate AF7, float, 100M (`:143-144,175-176,191-192,223-224`) | `usart.rs` `init`: Flex AF7, TX push-pull medium, RX floating input | ok: TX speed class differs only (medium is ample at the board baud rates) |
+| PA11/PA12 USB DM/DP | alternate AF14, float, 100M (`:145-146,225-226`) | owned by `embassy_stm32::usb::Driver::new` (`main_arm.rs`), after `usb::disconnect_pulse` drives PA12 push-pull low | ok: HAL owns |
+| PA13/PA14 SWD | alternate AF0, PD, 100M (`:147-148,195-196,227-228`) | left at reset debug state by `embassy_stm32::init` | justified: debug pins stay debug; reset pulls are the SWD-correct ones |
+| PA15 LCD_RESET | output PP, PD, 100M, AF0, ODR high (`:149,165,181,197,213,229`) | was never configured: `Pin::set_high` writes BSRR only, so the `Lcd::init` reset pulse drove a JTDI-mode pin; the panel worked via its power-on reset | **changed**: `gpio::init_board_pins` presets ODR high, then output PP / PD / speed 3 / AF0, exactly the retained fields |
+| PB0 XN / PB1 YN | analog, float (`:250-251,298-299`) | dynamically reconfigured like PA6/PA7 (XN/YN in `touch_prepare_sense`/`touch_check`) | ok: see PA6/PA7 |
+| PB2 SD_GP1 (BOOT1) | output, PU, high (`:252,300,316`) | not configured (reset input); no code reads or writes PB2 in either firmware | justified: BOOT1 is sampled at reset only; an input cannot fight the SD socket |
+| PB3/PB4/PB5 SPI1 | alternate AF5, PU, 100M, high (`:253-255,285-287,301-303,333-335`) | `gpio::init_spi_bus_pins`: AF5, PU, speed 3, ODR high | ok, and **changed** timing: now also called from board setup (was only `Spi1Dma::new`) |
+| PB6 LCD_CS / PB7 LCD_CD | output, PU, 100M, high (`:256-257,288-289,304-305,320-321`) | same `init_spi_bus_pins` | ok, **changed** timing as PB3: CS is driven deasserted from board setup, not from first SPI construction |
+| PB8/PB9 I2C1 | alternate AF4, PP, PU, 100M (`:258-259,274-275,290-291,306-307,338-339`) | `i2c::init`: Flex AF4 push-pull pull-up very-high, from board setup | ok |
+| PB10 SD_GP2 (SD_CD net) | output, PU, high (`:260,308,324`) | not configured (reset input); no code reads PB10 (card presence is by SPI command, `sd.rs`) | justified: unread; input cannot fight the socket switch |
+| PB11 SD_CS | output, PU, 100M, high (`:261,293,309,325`) | `gpio::init_spi_bus_pins` | ok, **changed** timing as PB6 |
+| PB12/PB13/PB15 I2S2 | alternate AF5, PU, 100M (`:262-263,265,342-343,345`) | `audio::init_pins`: Flex AF5 push-pull pull-up very-high, from board setup | ok |
+| PB14 I2S2_MISO (free) | alternate AF0, PU, 100M (`:264,312,344`) | not configured (reset input); I2S2ext is unused (half-duplex RX on PB15) | justified: AF0 routes no I2S function; pin is unread |
+
+Outside GPIOA/B the retained tables are template fill (GPIOD/E all
+input pull-up, GPIOF all input floating) except PC13 LED (output,
+`board.h:368`; no firmware code in either stack drives it), PC14/15
+LSE and PF0/1 HSE, which the Embassy RCC init owns through
+`clock::embassy_config`. No change.
