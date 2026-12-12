@@ -1390,7 +1390,7 @@ blocked only on the 8.7.1 items.
 
 ---
 
-## 9. H4 Embassy M8 bench runbook — **NOT RUN, hardware-blocked**
+## 9. H4 Embassy M8 bench runbook — **first run 2026-12-12, partial (see §9.5)**
 
 **Status of this whole section: NOT RUN.** It prepares the eight M8
 bench items (`EMBASSY-PORT-PLAN.md:287-302`, items at lines 290-297;
@@ -1824,3 +1824,56 @@ this status with the run record: date, unit serial, both image
 digests (stock backup and Embassy candidate), per-item artifacts
 under `$run_dir`, and per-item pass/fail against the bounds named
 in §9.1 — following the §8.4 entry format.
+
+**First authorized run, 2026-12-12 (partial; items 3, 4, 5, 6, 8
+and the Windows half of item 2 remain NOT RUN).** Unit: the
+NanoVNA-H4 (`STM32F303xC`, stock `1.2.50 [p:401, IF:12k,
+ADC:384k, Lcd:480x320]`, build 2026-05-16) bound on Archon USB
+path `3-5.4`, ROM DFU serial `2065375B2035`, runtime serial
+`"400"`. The F072 unit 400 was also attached on path `3-5.2`;
+every transfer was bound with `-p 3-5.4`. Stock backup:
+`~/nanovna-backups/h4-400/stock.GPKaxkhJ/` on Archon (two
+matching 262,144 B reads, `sha256sum --strict` manifest OK,
+slot0 calibration valid 50 kHz–900 MHz, other slots and config
+blank). Run artifacts:
+`~/nanovna-backups/h4-400/m8-2026-12-12-030658/` on Archon.
+Owner authorized each flash by named digest and left the unit
+running the Embassy image. No SWD was attached, so recovery
+scope is the flash-only boundary of §2.3 (no `rtc-bkp.bin`).
+
+- **Candidate v1** (`a9602d5c`, 137,968 B, `.bin` SHA-256
+  `2e8f109a…`): flashed with app and storage readback verified.
+  It enumerated with byte-exact descriptors but never answered
+  the console and the screen stayed blank: `Analog::new` hung
+  in the unbounded ADC calibration poll before panel init
+  (Embassy RCC left the F3 ADC in synchronous AHB clock mode
+  with no async kernel clock prescaler; C calibrates on the
+  PLL/2 async kernel clock). DFU re-entry used the jog-hold
+  hardware path, because the hung image has no console.
+- **Candidate v2** (`68fd798f`, 138,208 B, `.bin` SHA-256
+  `30e535c0…`, the image now running): bounded ADC/flash polls
+  plus calibration on the async kernel clock. Flashed with app
+  and storage readback verified against the stock backup.
+  First boot: `version` → `1.2.50-h1`, `info` → `Board:
+  NanoVNA-H 4`, stock sweep settings and slot0 calibration
+  retained, `vbat` 4059 mV. **Item 1 (console path): PASS** —
+  Embassy `reset dfu` reached `0483:df11` on the bound path
+  with F303 geometry, DfuSe leave returned to runtime, and
+  the console answered again; hardware jog-hold entry also
+  worked twice. The menu tap path was attempted but the
+  modal DFU screen wedged the stock console before entry;
+  its tap entry is not credited. **Item 2 (Linux half):
+  PASS** — live descriptors byte-exact from sysfs, and a 3 s
+  held reader during `capture` discarded the stalled reply
+  and recovered on `info`/`version` with no freeze. Windows
+  half NOT RUN. Acquisition on silicon: `scan` returned real
+  S11/S21, `dump 0` returned live ADC samples, foreground
+  sweep produces a changing 101-point trace about 5 s after
+  `resume` (before the first trace, `data 0` reports `Trace
+  unavailable`), and `capture` returned a non-empty
+  framebuffer. **Item 7 (partial):** `save 6` while sweeping
+  returned cleanly and sweeps continued; the erase-stall
+  timing itself was not instrumented. `sd_list` reported
+  `err: no card` (no card inserted). Items 3, 4, 5, 6, 8
+  remain NOT RUN on their §9.1 instruments and bounds; M8 is
+  therefore **not passed**, and M9 stays gated.
