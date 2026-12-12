@@ -1,8 +1,20 @@
 # NanoVNA-H serial client
 
-This package controls the headless Rust F072 over its USB CDC ACM framed
+This package controls the headless and DipStick Lite Rust F072 builds over the USB CDC ACM framed
 binary v1 interface. Select the port assigned by your operating system
 and keep it exclusive to the client during a session.
+
+The Rust DipStick build reports `1.2.50-h1-ds0.15` by default. Its portrait
+menu replaces the landscape controls described below. A host sweep returns
+to the menu and acquires fresh complex S11 and S21 samples. For a Smith
+chart on the host, open the exported Touchstone file in a compatible viewer.
+
+```sh
+nanovna-serial --port /dev/serial/by-id/usb-nanovna.com_NanoVNA-H_400-if00 sweep --format s1p 14000000 14350000 101 > 20m.s1p
+```
+
+This client uses the Rust binary protocol. The upstream C DipStick firmware
+uses a text console and requires a different client.
 
 On F072 firmware with the basic LCD panel, the unit starts in HOLD. Push the
 rocker right to sweep continuously or left to hold the last reading. Both

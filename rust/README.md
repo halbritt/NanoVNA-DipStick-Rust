@@ -69,6 +69,27 @@ The full-panel F072 profile retains its historical wait behavior. The host tests
 and FAT import and export paths. The linked H4 scenario withholds callbacks,
 injects one late callback, and restores delivery through the actual IRQ.
 
+## DipStick Lite on the F072
+
+`rust/run build-dipstick` builds the portrait F072 instrument with the
+DipStick Lite 0.15 frontend and the Rust sweep engine. `rust/run check-dipstick`
+also checks the linked firmware in the Cortex-M0 model and writes the raw
+image at `$CARGO_TARGET_DIR/dipstick-check/firmware.bin`. The default USB
+version is `1.2.50-h1-ds0.15`. This variant replaces the small landscape
+pages described below. The two builds share the original five-slot layout,
+98,304-byte application area and binary USB protocol.
+
+Hold the instrument with the ports up. Tap a row or move the jog wheel
+and press to select. Hold center for half a second to go back. Tap the
+target or tuning frequency to enter an exact value. The wizard writes
+HF ALL to slot 0, VHF/UHF to slot 1 and LoRa/33cm to slot 2 after the
+LOAD measurement. These are reflection calibrations. Completing the
+wizard replaces any existing two-channel calibration in the chosen slot.
+Band and settings changes persist in the configuration page.
+
+See the [integration and tests](backend/dipstick/README.md) and
+[USB export instructions](../tools/nanovna-serial/README.md).
+
 ## Headless F072 instrument
 
 `rust/run build-headless` builds the experimental NanoVNA-H F072 target on

@@ -94,7 +94,10 @@ fn main() {
         std::iter::once(gcc.clone()).chain(env::split_paths(&env::var_os("PATH").unwrap())),
     )
     .unwrap();
-    let cbuild = pinned_out.join(if env::var("VNA_C_SIZE").as_deref() == Ok("1") {
+    let dipstick = env::var_os("CARGO_FEATURE_DIPSTICK").is_some();
+    let cbuild = pinned_out.join(if dipstick {
+        "dipstick"
+    } else if env::var("VNA_C_SIZE").as_deref() == Ok("1") {
         "retained-size"
     } else {
         "retained"
@@ -106,6 +109,7 @@ fn main() {
         .arg(backend.join("Makefile"))
         .args([
             "retained-objects",
+            &format!("DIPSTICK={}", u8::from(dipstick)),
             &format!("RUST_BACKEND={}", backend.display()),
             &format!(
                 "RETAINED_SIZE={}",
@@ -195,6 +199,8 @@ fn main() {
     arg("spi_buffer");
     arg(if h4 {
         "--defsym=__process_stack_size__=0x900"
+    } else if dipstick {
+        "--defsym=__process_stack_size__=0x800"
     } else {
         "--defsym=__process_stack_size__=0x700"
     });

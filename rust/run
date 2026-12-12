@@ -36,8 +36,8 @@ build_h4_embassy() {
     cargo build --locked --release --target "$h4" -p nanovna-h4-embassy --features instrument "$@"
 }
 
-build_headless() {
-    cargo build --locked --release --target "$h" -p nanovna-h --features headless "$@"
+build_panel() {
+    cargo build --locked --release --target "$h" -p nanovna-h --features "$panel" "$@"
 }
 
 sizes() {
@@ -426,18 +426,22 @@ check_embassy() {
 case "${1:-}" in
     test) host_test ;;
     build-h) build "$h" nanovna-h ;;
-    build-headless) build_headless ;;
-    check-headless)
-        build_headless
-        out="$CARGO_TARGET_DIR/headless-check"
-        CARGO_PROFILE_RELEASE_DEBUG=2 build_headless --target-dir "$out/dwarf"
+    build-headless|check-headless|build-dipstick|check-dipstick)
+        panel=${1#*-}
+        if [[ $panel == dipstick ]]; then
+            export VERSION=${VERSION:-1.2.50-h1-ds0.15}
+        fi
+        build_panel
+        [[ $1 == check-* ]] || exit 0
+        out="$CARGO_TARGET_DIR/$panel-check"
+        CARGO_PROFILE_RELEASE_DEBUG=2 build_panel --target-dir "$out/dwarf"
         image="$CARGO_TARGET_DIR/$h/release/nanovna-h"
         dwarf="$out/dwarf/$h/release/nanovna-h"
         "$arm_bin/arm-none-eabi-objcopy" -O binary "$image" "$out/firmware.bin"
-        checks/size-report "$image" "$arm_bin" --package nanovna-h --target "$h" --features headless --linker-kind retained-lld
+        checks/size-report "$image" "$arm_bin" --package nanovna-h --target "$h" --features "$panel" --linker-kind retained-lld
         python=${BOOT_PYTHON:-python3}
         "$python" -B checks/size/stack/bound.py "$image" --dwarf "$dwarf" \
-            --assume checks/size/stack/h-headless.toml --json "$out/stack.json"
+            --assume "checks/size/stack/h-$panel.toml" --json "$out/stack.json"
         PYTHONPATH="${HEADLESS_PYTHON_SRC:-../tools/nanovna-serial/src}${PYTHONPATH:+:$PYTHONPATH}" \
             "$python" -B checks/headless_interop.py "$image"
         ;;
@@ -504,5 +508,5 @@ PYMAP
     # fallback until M8; check-embassy alone runs only the second half.
     check) checks/c-source-guard; checks/matrix; host_test; size_probes; sizes; checks/instrument-images; check_embassy ;;
     check-embassy) check_embassy ;;
-    *) echo "usage: rust/run {test|build-h|build-headless|check-headless|build-h4|build-h4-embassy|size|size-probes|e1|e1-h4|plain|stack|boundary|transport|negative|negative-embassy|boot|instrument|matrix|usb-p1|check|check-embassy}" >&2; exit 2 ;;
+    *) echo "usage: rust/run {test|build-h|build-headless|check-headless|build-dipstick|check-dipstick|build-h4|build-h4-embassy|size|size-probes|e1|e1-h4|plain|stack|boundary|transport|negative|negative-embassy|boot|instrument|matrix|usb-p1|check|check-embassy}" >&2; exit 2 ;;
 esac

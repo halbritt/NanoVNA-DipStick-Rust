@@ -15,6 +15,7 @@ bench = false
 [features]
 instrument = ["dep:vna-app"]
 headless = ["instrument", "vna-core/headless"]
+dipstick = ["headless"]
 a24-storage = []
 size-probe = []
 stack-probe = ["size-probe"]

@@ -248,8 +248,12 @@ def saved_calibration(image, version):
             print(f"Saved calibration verified at {len(rows)} points. Maximum absolute errors "
                   f"S11 {max_s11_error:.6g}, S21 {max_s21_error:.6g}. Five-slot storage preserved.")
     rtc_slot_selection(image, storage, start, stop, count)
-    panel_calibration(image, storage)
-    panel_antenna(image, storage)
+    if "lite_event" in dev.syms:
+        from dipstick import panel_lite
+        panel_lite(image, storage)
+    else:
+        panel_calibration(image, storage)
+        panel_antenna(image, storage)
 
 
 def panel_controls(dev, client):
@@ -551,7 +555,8 @@ def run(image, version):
         sent = frames(dev.in_frames[at:])
         assert [r.kind for r in sent] == [Message.HELLO, Message.SWEEP, Message.SWEEP]
         assert len({r.request_id for r in sent}) == 3
-    panel_controls(dev, client)
+    if "lite_event" not in dev.syms:
+        panel_controls(dev, client)
     usage = dev.stack_use()
     assert usage["PSP"] <= 1792 and usage["MSP"] <= 640 and dev.exception_depth <= 1792
     print(f"Malformed, truncated, CRC, BUSY, RF NACK, stalled DMA, short write and reconnect checks passed. "

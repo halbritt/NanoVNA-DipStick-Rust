@@ -86,8 +86,26 @@ class LinkedF072:
         self.band_colors = []
         self.spi = SpiDma(self.uc, self.display_exchange)
         self.put(0x40013008, 2)  # SPI_SR.TXE
+        if "lite_event" in self.syms:
+            self.touch = None
+            self.uc.mem_write(0x1ffff7ba, struct.pack("<H", 1500))
+            self.uc.hook_add(UC_HOOK_MEM_READ, self.convert, begin=0x40012408, end=0x40012408)
         self.until_output()
         assert self.ready and not self.tx, "firmware must boot silently"
+
+    def convert(self, uc, access, addr, size, value, user):
+        # F072 ADC1 conversion completion. With XN driven low, YP measures
+        # position. With both X pins high it measures touch presence.
+        cr = self.word(addr)
+        if cr & 4:
+            channel = self.word(0x40012428)
+            x, y = self.touch or (0, 0)
+            sense = self.word(0x48000000) & (3 << 14) == 0  # PA7 input, not analog
+            if sense and self.touch:
+                y = 4095
+            result = {1 << 6: x, 1 << 7: y, 1 << 17: 1500, 1 << 18: 2150}[channel]
+            self.put(0x40012440, result)
+            self.put(addr, cr & ~4)
 
     def display_exchange(self, chip, data, receiving):
         assert chip == "display"

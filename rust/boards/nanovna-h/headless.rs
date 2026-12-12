@@ -1,8 +1,11 @@
 //! USB-controlled F072 instrument. The normal panel firmware has a separate entry point.
+#[cfg(not(feature = "dipstick"))]
 #[path = "antenna_ui.rs"]
 mod antenna_ui;
+#[cfg(not(feature = "dipstick"))]
 #[path = "calibration_ui.rs"]
 mod calibration_ui;
+#[cfg(not(feature = "dipstick"))]
 #[path = "panel.rs"]
 mod panel;
 use super::{State, T13_APP, audio};
@@ -12,7 +15,13 @@ use crate::{
     rocker,
 };
 use core::sync::atomic::Ordering;
+#[cfg(not(feature = "dipstick"))]
 use panel::{Mode, Panel};
+#[cfg(feature = "dipstick")]
+#[path = "dipstick.rs"]
+mod dipstick;
+#[cfg(feature = "dipstick")]
+use dipstick::Panel;
 use vna_app::Audio;
 use vna_core::{
     app::{PlotHooks, SettingsHooks, capture, sweep_mask},
@@ -162,6 +171,7 @@ impl Link {
 
 struct Radio {
     panel: Panel,
+    #[cfg(not(feature = "dipstick"))]
     analyzer: &'static mut antenna_ui::Analyzer,
     local_running: bool,
     link: Link,
@@ -171,12 +181,18 @@ struct Radio {
     fault: bool,
     flash: FlashPort,
     storage: Storage<H_POINTS>,
+    #[cfg(not(feature = "dipstick"))]
     wizard: calibration_ui::Wizard,
     last_scan_mask: u16,
     last_scan_id: u16,
 }
 
 impl Radio {
+    #[cfg(not(feature = "dipstick"))]
+    fn cancelled(&self) -> bool {
+        self.wizard.cancelled
+    }
+
     fn initialize(&mut self) {
         self.synth.reset_cache();
         let mode = self.synth.band_mode();
@@ -189,11 +205,17 @@ impl Radio {
         self.i2c.use_working_timing();
     }
 
+    #[cfg(not(feature = "dipstick"))]
+    fn modal(&self) -> bool {
+        self.wizard.active()
+    }
+
     fn rocker_status(&mut self, id: u16) {
         let (raw, transitions, clicks, rejected) = rocker::status();
+        let modal = self.modal();
         let payload = &mut self.link.buf.payload;
         payload[0] = raw;
-        payload[1] = u8::from(self.local_running) | (u8::from(self.wizard.active()) << 1);
+        payload[1] = u8::from(self.local_running) | (u8::from(modal) << 1);
         for (out, count) in payload[2..16]
             .chunks_exact_mut(2)
             .zip(transitions.into_iter().chain(clicks).chain([rejected]))
@@ -223,6 +245,7 @@ impl Radio {
     }
 
     #[inline(never)]
+    #[cfg(not(feature = "dipstick"))]
     fn rocker(&mut self, state: &mut State) {
         let (click, pressed) = rocker::read();
         self.panel.feedback(pressed);
@@ -231,7 +254,7 @@ impl Radio {
         };
         if self.analyzer.active() {
             self.analyzer_input(state, input);
-        } else if self.wizard.active() {
+        } else if self.modal() {
             self.calibration_input(state, input);
         } else if input == Input::Push && self.panel.available() {
             self.open_calibration(state);
@@ -246,6 +269,7 @@ impl Radio {
     }
 
     // Service USB and the rocker between local points, including with no host attached.
+    #[cfg(not(feature = "dipstick"))]
     fn local_point(&mut self, state: &mut State) {
         if self.fault {
             self.initialize();
@@ -274,9 +298,13 @@ impl Radio {
 
     fn scan(&mut self, state: &mut State, id: u16, grid: Grid) {
         self.local_running = false;
+        #[cfg(feature = "dipstick")]
+        self.event(state, dipstick::HOST);
+        #[cfg(not(feature = "dipstick"))]
         if self.analyzer.active() {
             self.leave_analyzer(state, false);
         }
+        #[cfg(not(feature = "dipstick"))]
         self.panel.mode(Mode::Host);
         self.last_scan_mask = 0;
         self.last_scan_id = id;
@@ -286,6 +314,7 @@ impl Radio {
         let channels = sweep_mask::CH0_MEASURE | sweep_mask::CH1_MEASURE;
         let required = capture::CH0 | capture::CH1 | capture::FROZEN;
         if self.fault || state.acquisition_unavailable() {
+            #[cfg(not(feature = "dipstick"))]
             self.panel.mode(Mode::Fault);
             self.link.error(id, Error::Acquisition);
             return;
@@ -302,12 +331,17 @@ impl Radio {
         {
             self.last_scan_mask = mask;
             self.link.measurements(id, state, grid.points);
+            #[cfg(not(feature = "dipstick"))]
             self.panel.mode(Mode::Hold);
+            #[cfg(not(feature = "dipstick"))]
             self.panel.measurement(state);
         } else {
+            #[cfg(not(feature = "dipstick"))]
             self.panel.mode(Mode::Fault);
             self.link.error(id, Error::Acquisition);
         }
+        #[cfg(feature = "dipstick")]
+        state.restore_sweep_grid(&mut NoDisplay);
     }
 }
 
@@ -331,8 +365,8 @@ impl Instrument<H_POINTS> for Radio {
     }
     fn rf_failed(&self) -> bool {
         self.fault
-            || self.wizard.cancelled
-            || (!self.local_running && !self.wizard.active() && !self.link.connected())
+            || self.cancelled()
+            || (!self.local_running && !self.modal() && !self.link.connected())
     }
     fn yield_after_point(&self) -> bool {
         self.local_running
@@ -371,7 +405,7 @@ impl Instrument<H_POINTS> for Radio {
     fn draw_progress(&mut self, _: &mut State, _: u16, _: u16) {}
     fn erase_progress(&mut self, _: &mut State, _: u16) {}
     fn poll_console(&mut self, _: &mut State) -> bool {
-        if self.wizard.active() {
+        if self.modal() {
             self.poll_calibration_cancel();
         } else if self.local_running {
             // Leave the click pending until the point finishes.
@@ -419,8 +453,10 @@ fn boot(state: &mut State) -> Radio {
     unsafe { crate::vna_start_console() };
     rocker::start();
     // Only this thread uses the analyzer and its two small plot buffers.
+    #[cfg(not(feature = "dipstick"))]
     static mut ANALYZER: antenna_ui::Analyzer = antenna_ui::Analyzer::new();
     let mut radio = Radio {
+        #[cfg(not(feature = "dipstick"))]
         analyzer: unsafe { &mut *(&raw mut ANALYZER) },
         panel: Panel::new(
             board.pins.lcd_reset,
@@ -441,6 +477,7 @@ fn boot(state: &mut State) -> Radio {
         fault: false,
         storage,
         flash: board.flash,
+        #[cfg(not(feature = "dipstick"))]
         wizard: calibration_ui::Wizard::new(),
         last_scan_mask: 0,
         last_scan_id: 0,
@@ -465,6 +502,8 @@ extern "C" fn vna_rust_main() -> ! {
     // After the config constructor, only the instrument thread mutates the state.
     let state = unsafe { &mut *(&raw mut T13_APP) };
     let mut radio = boot(state);
+    #[cfg(feature = "dipstick")]
+    radio.event(state, dipstick::BOOT);
     let mut passes = 0u32;
     loop {
         assert!(unsafe { crate::vna_stack_guards() });
@@ -479,7 +518,7 @@ extern "C" fn vna_rust_main() -> ! {
                 id,
                 operation: Ok(Operation::RockerStatus),
             }) => radio.rocker_status(id),
-            Some(Request { id, .. }) if radio.wizard.active() => radio.link.error(id, Error::Busy),
+            Some(Request { id, .. }) if radio.modal() => radio.link.error(id, Error::Busy),
             Some(Request {
                 id,
                 operation: Ok(Operation::CalStatus),

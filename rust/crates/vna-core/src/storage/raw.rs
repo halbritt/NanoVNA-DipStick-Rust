@@ -90,6 +90,14 @@ pub(super) fn decode_bytes(
     if image.len() != record.len() {
         return Err(ImageError::Size);
     }
+    validate(image, magic, max_sweep_points)?;
+    for (dest, source) in record.iter_mut().zip(image) {
+        *dest = *source;
+    }
+    Ok(())
+}
+
+pub(super) fn validate(image: &[u8], magic: u32, max_sweep_points: u16) -> Result<(), ImageError> {
     let (words, remainder) = image.as_chunks::<4>();
     if !remainder.is_empty() {
         return Err(ImageError::Size);
@@ -122,9 +130,6 @@ pub(super) fn decode_bytes(
         if cal_points < MIN_CAL_POINTS || cal_points > max_sweep_points {
             return Err(ImageError::CalibrationPoints);
         }
-    }
-    for (dest, source) in record.iter_mut().zip(image) {
-        *dest = *source;
     }
     Ok(())
 }

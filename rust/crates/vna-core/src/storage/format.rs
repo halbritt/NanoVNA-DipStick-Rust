@@ -189,6 +189,14 @@ impl<const POINTS: usize> Default for Properties<POINTS> {
 }
 
 impl<const POINTS: usize> Properties<POINTS> {
+    /// Inspect a slot in place without overwriting the active calibration.
+    pub fn validate_image(image: &[u8]) -> Result<(), ImageError> {
+        if image.len() != Self::SIZE {
+            return Err(ImageError::Size);
+        }
+        super::raw::validate(image, super::PROPERTIES_MAGIC, POINTS as u16)
+    }
+
     pub const CHECKSUM_OFFSET: usize = core::mem::offset_of!(Self, checksum);
     pub const SIZE: usize = core::mem::size_of::<Self>();
 

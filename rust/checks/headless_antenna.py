@@ -11,9 +11,10 @@ from instrument_stack import scan_tone
 
 
 class Screen(DisplayRecords):
-    def __init__(self, dev):
+    def __init__(self, dev, width=320, height=240):
         super().__init__(dev.uc, dev.syms, dev.spi)
-        self.frame = bytearray(320 * 240 * 2)
+        self.width, self.height = width, height
+        self.frame = bytearray(width * height * 2)
         self.regions = []
 
     def _submit(self, *args):
@@ -23,14 +24,14 @@ class Screen(DisplayRecords):
             return
         x, x1 = self.window[0x2A]
         y, y1 = self.window[0x2B]
-        assert 0 <= x <= x1 < 320 and 0 <= y <= y1 < 240, (x, x1, y, y1)
+        assert 0 <= x <= x1 < self.width and 0 <= y <= y1 < self.height, (x, x1, y, y1)
         stride = (x1 - x + 1) * 2
         size = stride * (y1 - y + 1)
         assert len(self.pixels) <= size
         if len(self.pixels) == size:
             self.regions.append((x, y, x1, y1))
             for line in range(y, y1 + 1):
-                start = (line * 320 + x) * 2
+                start = (line * self.width + x) * 2
                 offset = (line - y) * stride
                 self.frame[start : start + stride] = self.pixels[offset : offset + stride]
 
