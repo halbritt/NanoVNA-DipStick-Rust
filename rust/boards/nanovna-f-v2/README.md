@@ -1,9 +1,9 @@
 # DipStick on the NanoVNA-F V2 Rev.D
 
-Experimental firmware for the SYSJOINT **Rev.D with the AT32F403A**. The
-linked image has passed model tests. Physical boot, panel operation, USB
-enumeration and RF accuracy still require testing. Do not install this image
-on Rev.C, F V3, H4, NanoVNA V2 or the original F.
+Experimental firmware for the SYSJOINT **Rev.D with the AT32F403A**. One
+Rev.D unit passed the [boot and USB sweep checks](#hardware-check). Panel
+operation and RF accuracy still need hands-on verification. Do not install
+this image on Rev.C, F V3, H4, NanoVNA V2 or the original F.
 
 ## Build and check
 
@@ -31,6 +31,27 @@ Unicorn runs the linked image from reset with simulated peripheral inputs and
 CDC packets. It checks menu construction, center-button navigation, modal
 calibration, a 101-point sweep from 50 kHz to 3 GHz and a second run with
 a 201-point calibration fixture. Simulated data cannot validate the RF path.
+
+## Hardware check
+
+On 2026-12-13, a Rev.D unit booted the 164,500-byte build from
+[`ffdb3e64`](https://github.com/halbritt/NanoVNA-DipStick-Rust/commit/ffdb3e64ce0b2e4737ed9eeb4975b86f8b385922).
+It enumerated as `2e3c:5740` and reported `FV2-RevD-Embassy-0.17 S21-raw`.
+Slot 1 retained a 201-point reflection calibration from 45 to 475 MHz.
+
+All six USB sweeps returned the requested 101 frequencies with finite
+complex S11 and S21 readings at every point.
+
+| Span | Sweeps | Reported S11 correction |
+| --- | ---: | --- |
+| 120–150 MHz, across the 135 MHz source change | 2 | Slot 1 |
+| 50 kHz–3 GHz | 2 | Off, outside slot coverage |
+| 45–260 MHz and 260–475 MHz | 1 each | Slot 1 |
+
+The last two sweeps covered all 201 saved frequencies, sharing the 260 MHz
+endpoint. These checks establish acquisition and calibration selection.
+RF accuracy still requires comparison with known standards. S21 was raw
+throughout.
 
 ## Board design
 
