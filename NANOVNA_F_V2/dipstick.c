@@ -154,6 +154,14 @@ typedef struct {
   uint32_t checksum;
 } config_t;
 
+#ifdef DT_EMBASSY
+// Borrowed during one synchronous UI call. No ISR enters the UI.
+static void *radio;
+static uint16_t current_slot = UINT16_MAX;
+static bool acquisition_failed;
+extern int fv_sync(void *radio, uint32_t hz, uint32_t samples, float *out);
+extern void fv_correct(float *sample, const float *terms);
+#endif
 static properties_t current_props;
 static config_t config = {FV2_MAGIC, {0}, 70, 0, 0, 0, {0}, 0};
 #define frequency0       current_props._frequency0
@@ -205,6 +213,11 @@ static int caldata_save(int id) {
 static int load_properties(int id) {
   const properties_t *p = get_properties(id);
   if (!p) return -1;
+#ifdef DT_EMBASSY
+  if (p->_sweep_points > SWEEP_POINTS_MAX || p->_cal_sweep_points > SWEEP_POINTS_MAX ||
+      p->_cal_frequency0 > p->_cal_frequency1) return -1;
+  current_slot = id;
+#endif
   current_props = *p;
   return 0;
 }
@@ -265,6 +278,9 @@ static void set_sweep_frequency(int t, freq_t f) {
 
 // S11m' = S11m - Ed;  S11a = S11m' / (Er + Es S11m')
 static void apply_error_term(float d[2], float c[3][2]) {
+#ifdef DT_EMBASSY
+  fv_correct(d, &c[0][0]);
+#else
   float mr = d[0] - c[ETERM_ED][0], mi = d[1] - c[ETERM_ED][1];
   float er = c[ETERM_ER][0] + mr * c[ETERM_ES][0] - mi * c[ETERM_ES][1];
   float ei = c[ETERM_ER][1] + mr * c[ETERM_ES][1] + mi * c[ETERM_ES][0];
@@ -272,6 +288,7 @@ static void apply_error_term(float d[2], float c[3][2]) {
   if (sq <= 0) return;
   d[0] = (mr * er + mi * ei) / sq;
   d[1] = (mi * er - mr * ei) / sq;
+#endif
 }
 // Error terms at f, from the stored calibration's own frequency grid
 static void cal_interpolate(freq_t f, float c[3][2]) {
@@ -300,10 +317,15 @@ static bool sweep(bool break_on_operation) {
   bool same_grid = cal_frequency0 == frequency0 && cal_frequency1 == frequency1 && cal_sweep_points == n;
   for (int i = 0; i < n; i++) {
     freq_t f = getFrequency(i);
+#ifdef DT_EMBASSY
+    float d[2];
+    if (!fv_sync(radio, f, sweep_nsamp, d)) return false;
+#else
     cf_t g;
     rf_set_freq(f);
     rf_measure_s11(&g, sweep_nsamp);
     float d[2] = {g.re, g.im};
+#endif
     if (apply) {
       float c[3][2];
       if (same_grid) memcpy(c, (float[3][2]){{cal_data[0][i][0], cal_data[0][i][1]}, {cal_data[1][i][0], cal_data[1][i][1]},
@@ -363,6 +385,9 @@ static void cal_collect(int type) {
     [CAL_OPEN]  = {CALSTAT_OPEN,  (uint16_t)~(CALSTAT_ES | CALSTAT_ER | CALSTAT_APPLY)},
     [CAL_SHORT] = {CALSTAT_SHORT, (uint16_t)~(CALSTAT_ES | CALSTAT_ER | CALSTAT_APPLY)},
   };
+#ifdef DT_EMBASSY
+  current_slot = UINT16_MAX;
+#endif
   if (type < 0 || type > CAL_SHORT) return;            // one port: no THRU or ISOLATION here
   if (cal_frequency0 != frequency0 || cal_frequency1 != frequency1 || cal_sweep_points != sweep_points) {
     cal_status = 0;
@@ -371,8 +396,14 @@ static void cal_collect(int type) {
   cal_status &= how[type].clr;
   cal_status |= how[type].set;
   sweep_nsamp = NSAMP_CAL;
-  sweep(false);                                        // APPLY is off: raw readings
+  bool complete = sweep(false);                       // APPLY is off: raw readings
   sweep_nsamp = NSAMP_SWEEP;
+#ifdef DT_EMBASSY
+  acquisition_failed = !complete;
+  if (acquisition_failed) return;       // keep previous standards for a retry
+#else
+  (void)complete;
+#endif
   memcpy(cal_data[type], measured[0], sizeof measured[0]);
 }
 static void cal_done(void) {
@@ -609,12 +640,16 @@ __attribute__((noreturn)) void fault_show(const uint32_t *frame) {
 }
 #endif
 
+#ifdef DT_EMBASSY
+void fv_panel_init(int xtal) {
+#else
 int main(void) {
   __asm volatile ("cpsid i");
   for (int n = 0; n < 3; n++) { NVIC_ICER(n) = 0xFFFFFFFF; NVIC_ICPR(n) = 0xFFFFFFFF; }
   SYST_CSR = 0;
   SCB_VTOR = 0x08010000;
   int xtal = hw_clock_init();
+#endif
   hw_gpio_init();
   lcd_init();
   dt_fv2_set_lcd(lcd_id);
@@ -624,7 +659,13 @@ int main(void) {
   fill(0, 0, LCD_W, LCD_H, C_BG);
   if (!xtal) stop("Clock crystal not running", "DipStick cannot measure without it.");
   text(LCD_W / 2, 380, &dt_font_big, C_ACCENT, C_BG, 1, "DipStick");
+#ifdef DT_EMBASSY
+}
+void fv_ui_init(void *context, int rf) {
+  radio = context;
+#else
   int rf = rf_init();
+#endif
   if (!(rf & RF_ADC_RUNNING)) stop("Receiver sampling did not start", "Please report this.");
 #ifdef DT_FV3                               // never run on a real unit: say what was found, for reports
   text(LCD_W / 2, 440, &dt_font_body, C_MUTED, C_BG, 1, "Experimental build for the NanoVNA-F V3");
@@ -666,6 +707,46 @@ int main(void) {
 #endif
   dt_ui_start();
   redraw_request = REDRAW_ALL;
+#ifdef DT_EMBASSY
+  dt_ui_draw(REDRAW_ALL);
+  radio = NULL;
+}
+
+// The Rust task owns the live sweep cursor. Service input after each point,
+// including during host sweeps, and invalidate partial data on navigation.
+uint32_t fv_frequency(uint16_t i) { return getFrequency(i); }
+uint16_t fv_count(void) { return sweep_points; }
+int fv_input(void *context, int completed) {
+  radio = context;
+  input_poll();
+  int changed = operation_requested != OP_NONE;
+  if (changed) dt_ui_input();
+  operation_requested = OP_NONE;
+  if (completed && !changed) redraw_request |= REDRAW_PLOT;
+  if (completed || changed) {
+    redraw_request |= REDRAW_BATTERY;
+    if (dt_ui_draw(redraw_request)) redraw_request = 0;
+  }
+  radio = NULL;
+  return changed;
+}
+void fv_store(uint16_t index, const float *point) {
+  if (index < sweep_points) memcpy(measured[0][index], point, sizeof measured[0][index]);
+}
+void fv_status(uint32_t *status) {
+  status[0] = current_slot;
+  status[1] = cal_status;
+  status[2] = cal_frequency0;
+  status[3] = cal_frequency1;
+  status[4] = cal_sweep_points;
+}
+int fv_terms(uint32_t f, float *out) {
+  if (!dt_cal_ok() || !cal_sweep_points || cal_sweep_points > SWEEP_POINTS_MAX) return 0;
+  cal_interpolate(f, (float (*)[2])out);
+  return 1;
+}
+int fv_modal(void) { return U.view == V_CAL_STEP; }
+#else
   for (;;) {
     bool completed = sweep(true);
     input_poll();
@@ -676,3 +757,4 @@ int main(void) {
     if (dt_ui_draw(redraw_request)) redraw_request = 0;
   }
 }
+#endif

@@ -1,8 +1,29 @@
-# NanoVNA-H serial client
+# NanoVNA serial client
 
-This package controls the headless and DipStick Lite Rust F072 builds over the USB CDC ACM framed
+This package controls the Rust F072 and F V2 Rev.D Embassy builds over the USB CDC ACM framed
 binary v1 interface. Select the port assigned by your operating system
 and keep it exclusive to the client during a session.
+
+## NanoVNA-F V2 Rev.D
+
+The [Rev.D port](../../rust/boards/nanovna-f-v2/) streams complex S11 and
+raw S21. Capture a reference with the same cables joined directly. Then
+insert the device under test and repeat the sweep with the same frequencies.
+
+```sh
+nanovna-serial --port "$PORT" version
+nanovna-serial --port "$PORT" sweep 120000000 150000000 101 > thru.csv
+nanovna-serial --port "$PORT" sweep --thru thru.csv 120000000 150000000 101 > dut.csv
+nanovna-serial --port "$PORT" cal-status
+```
+
+The second CSV divides each S21 reading by its complex through reference,
+preserving S11. The calibration status describes the instrument's reflection
+correction. Through normalization does not remove leakage or mismatch.
+Touching a control can interrupt a host sweep. A busy reply means to retry
+after leaving the calibration wizard or releasing the control.
+
+## NanoVNA-H F072
 
 The Rust DipStick build reports `1.2.50-h1-ds0.15-e` by default. Its portrait
 menu replaces the landscape controls described below. A host sweep returns

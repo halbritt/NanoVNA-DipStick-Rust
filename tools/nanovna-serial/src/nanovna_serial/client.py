@@ -199,7 +199,8 @@ class NanoVNA:
                 raise ProtocolError("Invalid CAL_STATUS_REPLY")
             slot, bits, start, stop, points, scan_id, mask = CAL_STATUS_FIELDS.unpack(frame.payload)
             # On an unusable interpolation grid the sweep keeps identity error terms.
-            valid_grid = 1 <= points <= MAX_POINTS and start <= stop
+            # The Rev.D stores 201 calibration points even when streaming 101.
+            valid_grid = 1 <= points <= 201 and start <= stop
             applied = bool(mask & 0x20) and valid_grid
             scan = ScanCorrections(
                 request_id=scan_id, calibration_applied=applied, interpolated=applied and bool(mask & 0x40),

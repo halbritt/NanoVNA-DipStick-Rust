@@ -665,7 +665,7 @@ static void build_cal_step(const dt_model_t *m) {
     if (cur && m->cal_busy)
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->accent_text, DT_RIGHT, "measuring...");
     else if (cur && m->cal_warn)
-      dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->warn, DT_RIGHT, "check part");
+      dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->warn, DT_RIGHT, m->cal_warn == 5 ? "retry" : "check part");
     else if (cur) {
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->accent_text, DT_RIGHT, "now");
       tri_right(DT_W - 48, y + rh / 2, 5, T->accent_text);
@@ -685,6 +685,12 @@ static void build_cal_step(const dt_model_t *m) {
     dt_rect(35, y + 31, 2, 2, T->bg);
     const char *msg = NULL;
     int warn = m->cal_warn;
+#ifdef DT_EMBASSY
+    if (warn == 5) {
+      dt_text(60, y + 12, &dt_font_big, T->warn, DT_LEFT, "No RF reading");
+      msg = "Keep the same standard on PORT 1 and retry this step.";
+    } else
+#endif
     if (warn == 4) {
       bool alike = m->cal_step == 2;                 // found at the LOAD step: which of the two was wrong is not known
       dt_text(60, y + 12, &dt_font_big, T->warn, DT_LEFT, alike ? "OPEN and LOAD match" : "OPEN read like a LOAD");

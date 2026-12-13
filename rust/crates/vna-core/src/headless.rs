@@ -80,7 +80,7 @@ pub fn encode(kind: u8, id: u16, payload: &[u8], out: &mut [u8; MAX_WIRE]) -> Op
     Some(end + 1)
 }
 
-fn decode(frame: &mut [u8]) -> Option<Request> {
+fn decode(frame: &mut [u8], limits: Grid) -> Option<Request> {
     let mut read = 0;
     let mut written = 0;
     while read < frame.len() {
@@ -113,10 +113,10 @@ fn decode(frame: &mut [u8]) -> Option<Request> {
                 stop: u32::from_le_bytes([e, f, g, h]),
                 points: u16::from_le_bytes([i, j]),
             };
-            if grid.start < FREQUENCY_MIN
-                || grid.stop > FREQUENCY_MAX
+            if grid.start < limits.start
+                || grid.stop > limits.stop
                 || grid.start > grid.stop
-                || !(1..=H_POINTS as u16).contains(&grid.points)
+                || !(1..=limits.points).contains(&grid.points)
             {
                 Err(Error::Invalid)
             } else {
@@ -153,9 +153,21 @@ impl Decoder {
 
     /// Once oversize, suppress the entire remainder through the next delimiter.
     pub fn push(&mut self, byte: u8) -> Option<Request> {
+        self.push_with_limits(
+            byte,
+            Grid {
+                start: FREQUENCY_MIN,
+                stop: FREQUENCY_MAX,
+                points: H_POINTS as u16,
+            },
+        )
+    }
+
+    /// Use the same board limits for the entire frame.
+    pub fn push_with_limits(&mut self, byte: u8, limits: Grid) -> Option<Request> {
         if byte == 0 {
             let len = core::mem::take(&mut self.len);
-            return decode(self.encoded.get_mut(..len)?);
+            return decode(self.encoded.get_mut(..len)?, limits);
         }
         if let Some(slot) = self.encoded.get_mut(self.len) {
             *slot = byte;

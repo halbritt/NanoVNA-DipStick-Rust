@@ -1,0 +1,30 @@
+[package]
+name = "nanovna-f-v2"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Isolate the 1 kHz AT32 clock and PAC from the STM32 workspace's 1 MHz clock.
+[workspace]
+resolver = "3"
+
+[dependencies]
+vna-core = { path = "../../crates/vna-core", features = ["headless"] }
+
+[target.'cfg(target_os = "none")'.dependencies]
+embassy-at32 = { git = "https://github.com/giedriuslt/at32f403a-embassy-rs", rev = "5d59d7b9ff80640213f543f2c3ff715f786a0da9", features = ["rt", "critical-section-single-core"] }
+embassy-executor = { version = "=0.10.0", features = ["platform-cortex-m", "executor-thread", "executor-interrupt"] }
+embassy-time = { version = "=0.5.2", features = ["tick-hz-1_000"] }
+embassy-sync = "=0.8.0"
+cortex-m = "=0.7.10"
+cortex-m-rt = { version = "=0.7.7", features = ["set-sp", "set-vtor"] }
+
+[dev-dependencies]
+critical-section = { version = "1.2", features = ["std"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+panic = "abort"
+codegen-units = 1

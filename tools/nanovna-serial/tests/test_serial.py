@@ -3,13 +3,15 @@ import io
 import json
 import struct
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from nanovna_serial import (
     DeviceError, DeviceInfo, NanoVNA, ProtocolError, ResponseTimeout, SweepPoint, TransportError,
 )
-from nanovna_serial.__main__ import main
+from nanovna_serial.__main__ import main, _normalize_s21
 from nanovna_serial.protocol import MAX_ENCODED, Message, crc16, decode, encode
 
 
@@ -149,6 +151,32 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(len(points), 101)
         self.assertEqual(points[0], SweepPoint(1_000_123, 0.5-0.125j, 0.25+0.0625j))
         self.assertEqual(points[-1].frequency_hz, rows[-1][0])
+
+    def test_complex_thru_normalization(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory, "thru.csv")
+            points = [SweepPoint(1000, 0.1 + 0.2j, 0.25j)]
+            header = "frequency_hz,s21_real,s21_imag\n"
+            path.write_text(header + "1000,0,0.5\n")
+            self.assertEqual(_normalize_s21(points, path), [SweepPoint(1000, 0.1 + 0.2j, 0.5)])
+            for rows in ("", "1001,0,1", "1000,0,0", "1000,nan,1", "1000,0,1\n1001,0,2"):
+                path.write_text(header + rows)
+                with self.subTest(rows=rows), self.assertRaises(ValueError):
+                    _normalize_s21(points, path)
+
+    def test_fv2_interpolated_reflection_calibration(self):
+        peer = PeerStream()
+        def reply(data):
+            _, request_id, _ = peer_request(data.strip(b"\0"))
+            status = struct.pack("<HHIIHHH", 2, 0x161, 50000, 3000000000, 201, 4, 0x63)
+            peer.incoming.extend(peer_frame(0x84, request_id, status))
+            return len(data)
+        peer.write = reply
+        with NanoVNA(peer) as device:
+            status = device.calibration_status()
+            self.assertEqual(status.points, 201)
+            self.assertTrue(status.last_scan.calibration_applied)
+            self.assertTrue(status.last_scan.interpolated)
 
     def test_local_validation_and_negotiated_limit(self):
         stream = PeerStream(max_points=5)

@@ -54,8 +54,12 @@ uint32_t cpu_hz = 8000000;
 
 void delay_ms(uint32_t ms) {
   while (ms--) {                      /* SysTick wraps once per millisecond; poll its flag */
+#ifdef DT_EMBASSY
+    udelay(1000);                     /* Embassy owns SysTick. Never reset its phase. */
+#else
     SYST_CVR = 0;
     while (!(SYST_CSR & (1u << 16))) {}
+#endif
     IWDG_KR = 0xAAAA;                 /* feed the watchdog in case the bootloader started it */
   }
 }

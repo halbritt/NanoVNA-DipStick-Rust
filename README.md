@@ -11,7 +11,7 @@ analyzer and fonts come from [DipStick Lite 0.15](rust/backend/dipstick/README.m
 | --- | --- |
 | NanoVNA-H (STM32F072) | Embassy is the default. Verified on hardware with a calibrated 101-point USB sweep. See [test results](rust/boards/nanovna-h-embassy/#hardware-check). |
 | NanoVNA-H4 | Planned. The [Rust H4 instrument](rust/boards/nanovna-h4-embassy/) and upstream C DipStick are separate builds. |
-| SYSJOINT NanoVNA-F V2 | Planned. The [experimental C port](NANOVNA_F_V2/) documents the hardware and LCD variants. |
+| SYSJOINT NanoVNA-F V2 | [Rev.D Embassy firmware](rust/boards/nanovna-f-v2/) with the DipStick V0.17 UI and USB S11/S21. Model tested, hardware validation pending. |
 
 **Use the F072 image only on the NanoVNA-H.** The root Makefile builds upstream C firmware.
 See [upstream instructions and credits](README-DipStick.md) for those targets.
@@ -36,7 +36,7 @@ sha256sum "$CARGO_TARGET_DIR/dipstick-check/firmware.bin"
 
 This builds the image and checks flash, RAM, stack usage, boot, buttons, touch,
 USB and calibration in a Cortex-M0 model. It leaves the instrument untouched.
-The Embassy build `1.2.50-h1-ds0.15-e` uses 86,072 of 98,304 application bytes.
+The original hardware-tested Embassy build `1.2.50-h1-ds0.15-e` used 86,072 of 98,304 application bytes.
 The previous ChibiOS build `1.2.50-h1-ds0.15` remains available through
 `rust/run check-dipstick-retained`. It writes to `dipstick-retained-check/` separately.
 

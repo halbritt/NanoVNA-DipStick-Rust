@@ -88,6 +88,8 @@ enum { A_SMITH, A_RX, A_COAXT, A_COUNT };   // the SWR Chart is on the main menu
 #undef DT_FV2_VERSION
 #define DT_FV2_VERSION "V0.1"
 #define DT_FV2_NAME "NanoVNA-F port "
+#elif defined(DT_EMBASSY)
+#define DT_FV2_NAME "F V2 Rust/Embassy "
 #elif defined(DT_FV2_REVC)
 #define DT_FV2_NAME "NanoVNA-F V2 Rev.C "
 #else
@@ -643,6 +645,7 @@ static void dt_build_model(void) {
     M.cal_step = U.cal_step; M.cal_done_mask = U.cal_done; M.cal_warn = U.cal_warn; M.cal_busy = U.cal_busy;
     M.key_wide_last = 1;
     if (U.cal_busy)      dt_set_keys("BACK", "MEASURING", NULL, NULL);
+    else if (U.cal_warn == 5) dt_set_keys("BACK", "MEASURE AGAIN", NULL, NULL);
     else if (U.cal_warn == 4) dt_set_keys("BACK", "IGNORE", "REDO OPEN", NULL);
     else if (U.cal_warn) dt_set_keys("BACK", "IGNORE", "MEASURE AGAIN", NULL);
     else                 dt_set_keys("BACK", "MEASURE", NULL, NULL);
@@ -1122,6 +1125,9 @@ static void dt_cal_advance(void) {
 #endif
   current_props._reserved = 0;               // a new calibration is never "imported"
   U.cal_save_bad = caldata_save(slot) != 0 || !caldata_verify(slot);
+#ifdef DT_EMBASSY
+  if (!U.cal_save_bad) current_slot = slot;
+#endif
   if (U.cal_save_bad) DT_LOG("cal save %d did not verify", slot);
   dt_go(V_CAL_DONE, 0);
 }
@@ -1138,7 +1144,11 @@ static void dt_cal_measure(void) {
   last_button = 0;
   cal_collect(dt_cal_type[U.cal_step]);
   U.cal_busy = 0;
+#ifdef DT_EMBASSY
+  U.cal_warn = acquisition_failed ? 5 : dt_cal_check(U.cal_step);
+#else
   U.cal_warn = dt_cal_check(U.cal_step);
+#endif
   if (!U.cal_warn) dt_cal_advance();
   U.dirty = true;
 }
@@ -1885,7 +1895,7 @@ static void dt_key(int k) {
   case V_CAL_STEP:
     if (U.cal_busy) break;
     if (k == 0) dt_back();
-    else if (U.cal_warn && k == 1) dt_cal_advance();
+    else if (U.cal_warn && U.cal_warn != 5 && k == 1) dt_cal_advance();
     else if (U.cal_warn == 4) dt_cal_redo_open();
     else dt_cal_measure();
     break;

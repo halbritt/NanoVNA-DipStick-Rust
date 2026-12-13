@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Build only. Never writes to an instrument.
+set -euo pipefail
+cd "$(dirname "$0")"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/build/nanovna-dipstick/fv2-embassy}"
+mkdir -p "$CARGO_TARGET_DIR"
+export CARGO_TARGET_DIR="$(realpath "$CARGO_TARGET_DIR")"
+fv2_bin=${FV2_GCC_BIN:-$HOME/.cache/toolchains/arm-gnu-toolchain-13.2.Rel1-x86_64-arm-none-eabi/bin}
+if [[ -d "$fv2_bin" ]]; then
+    export PATH="$fv2_bin:$PATH"
+fi
+arm-none-eabi-gcc --version | head -1
+sdk=ff2e35beda7d96421754dc7c990cc53cd9e50fc9
+archive="$CARGO_TARGET_DIR/artery-${sdk:0:7}.tar.gz"
+export AT32_SDK="$CARGO_TARGET_DIR/AT32F403A_407_Firmware_Library-$sdk"
+if [[ ! -f "$archive" ]]; then
+    curl -fLsS --retry 3 "https://codeload.github.com/ArteryTek/AT32F403A_407_Firmware_Library/tar.gz/$sdk" -o "$archive.part"
+    mv "$archive.part" "$archive"
+fi
+echo "147278ef867a0a306271ad24448df0d72cbec01e614efed7d6309282e2b72a73  $archive" | sha256sum -c -
+if [[ ! -f "$AT32_SDK/.complete" ]]; then
+    tar -xzf "$archive" -C "$CARGO_TARGET_DIR" --wildcards '*/libraries/*' '*/middlewares/usbd_*' '*/project/at_start_f403a/examples/usb_device/virtual_comport/inc/*'
+    touch "$AT32_SDK/.complete"
+fi
+export CARGO_TARGET_THUMBV7EM_NONE_EABIHF_LINKER=rust-lld
+export PATH="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin:$PATH"
+cargo test --locked
+target=thumbv7em-none-eabihf
+cargo build --locked --release --target "$target"
+elf="$CARGO_TARGET_DIR/$target/release/nanovna-f-v2"
+out="$CARGO_TARGET_DIR/NanoVNA-FV2-RevD-Embassy.bin"
+arm-none-eabi-size "$elf"
+arm-none-eabi-objcopy -O binary "$elf" "$out"
+python3 verify.py "$elf" "$out"
+if [[ -n "${BOOT_PYTHON:-}" ]]; then
+    python=("$BOOT_PYTHON")
+else
+    python=(uv run --no-project --with unicorn==2.1.4 python)
+fi
+"${python[@]}" smoke.py "$elf" "$out"
+"${python[@]}" smoke.py "$elf" "$out" --calibrated
+sha256sum "$out"
