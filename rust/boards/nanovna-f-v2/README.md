@@ -32,6 +32,24 @@ CDC packets. It checks menu construction, center-button navigation, modal
 calibration, a 101-point sweep from 50 kHz to 3 GHz and a second run with
 a 201-point calibration fixture. Simulated data cannot validate the RF path.
 
+## Touch and menu updates in 0.17.1
+
+A tap now updates the screen as soon as the controller confirms contact.
+The foreground loop watches for release while continuing to run. A held
+finger cannot select another row on the new screen. The middle key still
+selects on release and goes back after a half-second hold.
+
+The renderer compares the drawing commands in each 16-row strip with
+the last frame. It copies text into a separate buffer because the UI
+reuses its strings. It always repaints strips containing mutable graphics.
+Touch calibration writes directly to the display, so it invalidates the
+saved frame.
+
+The emulator walks the menu in both directions, including wraparound, and
+compares the resulting pixels with a full repaint after every move. The
+first adjacent move writes 128 of 798 rows. This measures display traffic.
+Actual touch latency still needs a check on the instrument.
+
 ## Hardware check
 
 On 2026-12-13, a Rev.D unit booted the 164,500-byte build from
@@ -88,7 +106,7 @@ product string and bounds class requests to the command buffer.
 2. Copy the checked Rev.D binary to the root as `update.bin`. Sync and
    verify the file before ejecting the drive.
 3. Switch off and back on with all keys released. Leave power on during
-   installation. Check Settings → About for **F V2 Rust/Embassy V0.17**.
+   installation. Check Settings → About for **F V2 Rust/Embassy V0.17.1**.
    To restore the earlier C build, repeat with its Rev.D binary.
 4. Confirm USB CDC (2e3c:5740) and the reported firmware version before
    using the [serial client](../../../tools/nanovna-serial/). Check rocker

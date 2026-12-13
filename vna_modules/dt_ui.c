@@ -89,6 +89,8 @@ enum { A_SMITH, A_RX, A_COAXT, A_COUNT };   // the SWR Chart is on the main menu
 #define DT_FV2_VERSION "V0.1"
 #define DT_FV2_NAME "NanoVNA-F port "
 #elif defined(DT_EMBASSY)
+#undef DT_FV2_VERSION
+#define DT_FV2_VERSION "V0.17.1"
 #define DT_FV2_NAME "F V2 Rust/Embassy "
 #elif defined(DT_FV2_REVC)
 #define DT_FV2_NAME "NanoVNA-F V2 Rev.C "
@@ -1700,6 +1702,7 @@ static void dt_kp_enter(uint32_t unit) {
 static void dt_touch_wait_up(void) {
   while (touch_check() != EVT_TOUCH_NONE) chThdSleepMilliseconds(10);
 }
+#if !defined(DT_FV2) || !defined(DT_EMBASSY)
 // After a tap has been handled. A console command waiting for this thread ends the wait: with a
 // touch sent over USB, the `release` that lifts it may be queued behind that command (issue #93).
 // Nothing acts on a touch that is still down, only on a new press, so leaving early is safe.
@@ -1711,6 +1714,7 @@ static void dt_touch_wait_up_or_cmd(void) {
   for (int t = 0; t < DT_TOUCH_WAIT_TICKS && touch_check() != EVT_TOUCH_NONE && !dt_console_waiting(); t++)
     chThdSleepMilliseconds(10);
 }
+#endif
 
 static void dt_touch_calibrate(void) {
   // Started by a tap, the finger is still on the row: let it lift first, or the
@@ -2124,7 +2128,9 @@ static void dt_ui_input(void) {
       int lx, ly;
       touch_position(&lx, &ly);
       dt_touch(lx, ly);
-      dt_touch_wait_up_or_cmd();   // (not "until RELEASED": a routine run by the tap may have seen the release already)
+#if !defined(DT_FV2) || !defined(DT_EMBASSY)
+      dt_touch_wait_up_or_cmd();   // the tap handler may have seen the release already
+#endif
     }
   }
   if (U.dirty && U.active) dt_render();

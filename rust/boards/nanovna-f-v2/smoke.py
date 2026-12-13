@@ -25,6 +25,8 @@ from unicorn.arm_const import (
     UC_ARM_REG_LR,
     UC_ARM_REG_R0,
     UC_ARM_REG_R1,
+    UC_ARM_REG_R2,
+    UC_ARM_REG_R3,
     UC_CPU_ARM_CORTEX_M4,
 )
 
@@ -107,15 +109,41 @@ def ret(value=0):
     uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
 
+# Retain LCD pixels between calls just like the physical panel.
+pixels = bytearray(480 * 798 * 2)
+rows = 0
+finger = None
+
+
+def blit():
+    global rows
+    y = uc.reg_read(UC_ARM_REG_R1) - 1  # one line of top margin
+    h = uc.reg_read(UC_ARM_REG_R3)
+    assert uc.reg_read(UC_ARM_REG_R0) == 0 and uc.reg_read(UC_ARM_REG_R2) == 480
+    assert 0 <= y < y + h <= 798
+    pixels[y * 960 : (y + h) * 960] = uc.mem_read(
+        get(uc.reg_read(UC_ARM_REG_SP)), h * 960
+    )
+    rows += h
+    ret()
+
+
+def touch():
+    if finger is not None:
+        set32(uc.reg_read(UC_ARM_REG_R0), finger[0])
+        set32(uc.reg_read(UC_ARM_REG_R1), finger[1])
+    ret(int(finger is not None))
+
+
+hook("lcd_blit_swapped", blit)
+hook("touch_raw", touch)
 for name in [
     "delay_ms",
     "udelay",
     "lcd_init",
     "fill",
-    "lcd_blit_swapped",
     "flash2_write",
     "flash2_erase",
-    "touch_raw",
     "ui_touch_cal_exec",
     "spi_flash_read",
     "bat_init",
@@ -239,15 +267,18 @@ assert get(0xE000ED08) == 0x08010000 and get(0xE000E014) == 167999
 assert get(0x40020014) == ring
 print("Linked boot reached DipStick menu with SysTick, ADC DMA and CDC enabled.")
 (hello,) = exchange(Message.HELLO, 1)
-assert hello.kind == Message.HELLO_REPLY and b"Embassy" in hello.payload
+assert (
+    hello.kind == Message.HELLO_REPLY
+    and b"FV2-RevD-Embassy-0.17.1 S21-raw" in hello.payload
+)
 frames = exchange(Message.SWEEP, 2, struct.pack("<IIH", 50000, 3000000000, 101))
 assert frames[-1].kind == Message.DONE, frames
-rows = []
+samples = []
 for frame in frames[:-1]:
-    assert struct.unpack_from("<H", frame.payload)[0] == len(rows)
-    rows.extend(struct.iter_unpack("<Iffff", frame.payload[2:]))
-assert len(rows) == 101 and rows[0][0] == 50000 and rows[-1][0] == 3000000000
-for hz, i, q, a, b in rows:
+    assert struct.unpack_from("<H", frame.payload)[0] == len(samples)
+    samples.extend(struct.iter_unpack("<Iffff", frame.payload[2:]))
+assert len(samples) == 101 and samples[0][0] == 50000 and samples[-1][0] == 3000000000
+for hz, i, q, a, b in samples:
     assert (
         abs(complex(i, q) - (0.2 if calibrated else 0.3)) < 0.002
         and abs(complex(a, b) - 0.5j) < 0.002
@@ -270,14 +301,34 @@ if not calibrated:
     def view():
         return uc.mem_read(symbols["U"] + 3, 1)[0]
 
-    def press(ms, expected):
+    def check_pixels():
+        # Repaint the same display list from scratch, compare every pixel.
+        global rows
+        before = bytes(pixels)
+        context = uc.context_save()
+        sp = uc.reg_read(UC_ARM_REG_SP) - 8
+        uc.reg_write(UC_ARM_REG_SP, sp)
+        uc.reg_write(UC_ARM_REG_LR, wfe | 1)
+        run(symbols["dt_gfx_invalidate"])
+        uc.reg_write(UC_ARM_REG_LR, wfe | 1)
+        uc.reg_write(UC_ARM_REG_R0, 0)
+        uc.reg_write(UC_ARM_REG_R1, 532)
+        uc.reg_write(UC_ARM_REG_R2, symbols["spi_buffer"])
+        uc.reg_write(UC_ARM_REG_R3, 480 * 16)
+        set32(sp, symbols["dt_flush"] | 1)
+        rows = 0
+        run(symbols["dt_gfx_render"])
+        uc.context_restore(context)
+        assert rows == 798 and pixels == before
+
+    def press(ms, expected, pin=8):
         global ticks, release
         ticks += 300  # key debounce
         release = ticks + 10 * ms
-        set32(0x40011008, 1 << 8)
+        set32(0x40011008, 1 << pin)
         for _ in range(100):
             tick()
-            if view() == expected:
+            if view() == expected and ticks >= release:
                 break
         assert view() == expected, (ms, view(), expected)
         set32(0x40011008, 0)
@@ -287,6 +338,51 @@ if not calibrated:
             tick()
 
     assert view() == 0
+    assert rows == 798, rows
+    original = bytes(pixels)
+    # A full circuit covers adjacent moves and wraparound in both directions.
+    for index, pin in enumerate([7] * 9 + [9] * 9, 1):
+        rows = 0
+        press(60, 0, pin)
+        assert 0 < rows < 399, rows
+        assert (pixels == original) == (index % 9 == 0)
+        if index == 1:
+            print(f"Menu move painted {rows}/798 rows.")
+        check_pixels()
+
+    # Install an identity touch mapping in simulated RAM only (config_t).
+    cfg = symbols["config"]
+    uc.mem_write(cfg + 10, b"\x01")
+    uc.mem_write(cfg + 12, struct.pack("<5i", 0, 60, 360, 150, 500))
+    finger = (180, 385)  # Calibrate row
+    rows = 0
+    start = ticks
+    for _ in range(30):
+        tick()
+        if view() == 5:
+            break
+    assert view() == 5 and rows > 0 and ticks - start < 500
+    assert get(symbols["touch_down"]) == 1
+    check_pixels()
+    for _ in range(60):
+        tick()
+    assert view() == 5  # holding the finger must not select a range
+    finger = None
+    for _ in range(30):
+        tick()
+    assert get(symbols["touch_down"]) == 0
+    press(550, 0)
+    check_pixels()
+    finger = (180, 385)
+    for _ in range(30):
+        tick()
+    assert view() == 5
+    finger = None
+    for _ in range(30):
+        tick()
+    assert get(symbols["touch_down"]) == 0
+    print("Touch rendered before lift, ignored hold and accepted the next tap.")
+    press(550, 0)
     press(60, 5)  # Calibrate
     press(60, 6)  # range -> wizard
     (busy,) = exchange(Message.SWEEP, 6, struct.pack("<IIH", 14000000, 14350000, 11))

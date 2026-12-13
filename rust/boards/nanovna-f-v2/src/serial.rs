@@ -108,7 +108,7 @@ pub async fn link() {
                 Ok(Operation::Hello) => {
                     let mut r = Reply::new(wire::HELLO_REPLY, id);
                     r.put(&LIMITS.points.to_le_bytes());
-                    r.put(b"FV2-RevD-Embassy-0.17 S21-raw");
+                    r.put(b"FV2-RevD-Embassy-0.17.1 S21-raw");
                     r
                 }
                 Ok(Operation::RockerStatus) => {

@@ -343,6 +343,66 @@ static void draw_bits(const dt_prim_t *p) {
   }
 }
 
+#if defined(DT_FV2) && defined(DT_EMBASSY)
+// Compare the ordered drawing commands intersecting each LCD strip. A moving
+// highlight changes the command count, so compare each strip independently.
+// Copy text by value: the UI reuses its formatting buffers between frames.
+static dt_prim_t previous[DT_MAX_PRIMS];
+static char previous_text[1024];
+static int previous_count = -1;
+static dt_color_t previous_bg;
+
+void dt_gfx_invalidate(void) { previous_count = -1; }
+
+static void remember_frame(void) {
+  int used = 0;
+  dt_gfx_invalidate();
+  for (int i = 0; i < n_prims; i++) {
+    dt_prim_t *p = &previous[i];
+    *p = prims[i];
+    if (p->type != P_TEXT) continue;
+    int len = strlen(p->u.t.s) + 1;
+    if (len > (int)sizeof previous_text - used) return;  // full redraw next time
+    memcpy(previous_text + used, p->u.t.s, len);
+    p->u.t.s = previous_text + used;
+    used += len;
+  }
+  previous_bg = bg_color;
+  previous_count = n_prims;
+}
+
+static const dt_prim_t *next_in_band(const dt_prim_t *list, int count, int *index) {
+  while (*index < count) {
+    const dt_prim_t *p = &list[(*index)++];
+    if (p->y < band_y + band_h && p->y + p->h > band_y) return p;
+  }
+  return NULL;
+}
+
+static bool same_band(void) {
+  if (previous_count < 0 || previous_bg != bg_color) return false;
+  int i = 0, j = 0;
+  for (;;) {
+    const dt_prim_t *a = next_in_band(previous, previous_count, &i);
+    const dt_prim_t *b = next_in_band(prims, n_prims, &j);
+    if (!a || !b) return a == b;
+    if (a->type != b->type || a->c != b->c || a->x != b->x || a->y != b->y ||
+        a->w != b->w || a->h != b->h) return false;
+    switch (a->type) {
+      case P_RECT: break;
+      case P_TEXT:
+        if (a->u.t.f != b->u.t.f || strcmp(a->u.t.s, b->u.t.s)) return false;
+        break;
+      case P_HDASH:
+      case P_VDASH:
+        if (a->a != b->a || a->b != b->b) return false;
+        break;
+      default: return false;  // points and bitmap data are mutable, always repaint
+    }
+  }
+}
+#endif
+
 void dt_gfx_render(int y0, int y1, uint16_t *buf, int buf_pixels, dt_flush_t flush) {
   int bh = buf_pixels / DT_DW;
   if (bh < 1 || !prims) return;
@@ -352,6 +412,9 @@ void dt_gfx_render(int y0, int y1, uint16_t *buf, int buf_pixels, dt_flush_t flu
   band = buf;
   for (band_y = y0; band_y < y1; band_y += bh) {
     band_h = (band_y + bh <= y1) ? bh : y1 - band_y;
+#if defined(DT_FV2) && defined(DT_EMBASSY)
+    if (same_band()) continue;
+#endif
     fill(0, band_y, DT_DW, band_h, bg_color);
     for (int i = 0; i < n_prims; i++) {
       const dt_prim_t *p = &prims[i];
@@ -368,4 +431,8 @@ void dt_gfx_render(int y0, int y1, uint16_t *buf, int buf_pixels, dt_flush_t flu
     }
     flush(band_y, band_h, buf);
   }
+#if defined(DT_FV2) && defined(DT_EMBASSY)
+  if (y0 == 0 && y1 == DT_DH && !overflow) remember_frame();
+  else dt_gfx_invalidate();
+#endif
 }

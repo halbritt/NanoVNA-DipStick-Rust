@@ -68,6 +68,11 @@ const char *dt_strdup(const char *s);
 typedef void (*dt_flush_t)(int y, int h, const uint16_t *buf);
 void dt_gfx_render(int y0, int y1, uint16_t *buf, int buf_pixels, dt_flush_t flush);
 
+#if defined(DT_FV2) && defined(DT_EMBASSY)
+// Call before writing to the panel outside the display list.
+void dt_gfx_invalidate(void);
+#endif
+
 // Frame statistics (for tests)
 int dt_gfx_prim_count(void);
 int dt_gfx_overflow(void);

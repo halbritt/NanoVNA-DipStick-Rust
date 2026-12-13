@@ -516,7 +516,9 @@ static int touch_sample(void) {
   touch_py = TC_Y0 + (b - config.touch[3]) * (TC_Y1 - TC_Y0) / config.touch[4];
   return 1;
 }
+#ifndef DT_EMBASSY
 static bool dt_console_waiting(void) { return false; }   // this port has no console
+#endif
 static int touch_check(void) {
   int now = touch_sample();
   if (now && !touch_down) {                 // two readings that agree, so a glitch is not a tap
@@ -543,6 +545,9 @@ static void touch_position(int *x, int *y) {
 static void cross(int x, int y, uint16_t c) { fill(x - 24, y - 2, 49, 5, c); fill(x - 2, y - 24, 5, 49, c); }
 // Three targets: top left, top right, bottom left. Any key skips (touch stays off until it is done).
 static void ui_touch_cal_exec(void) {
+#ifdef DT_EMBASSY
+  dt_gfx_invalidate();  // calibration draws directly to the panel
+#endif
   static const int16_t tx[3] = {TC_X0, TC_X1, TC_X0}, ty[3] = {TC_Y0, TC_Y0, TC_Y1};
   int raw[3][2];
   fill(0, 0, LCD_W, LCD_H, C_BG);
@@ -597,7 +602,20 @@ out:
 static void input_poll(void) {
   int rx, ry;
   if (get_buttons() != last_button) operation_requested |= OP_LEVER;
+#ifdef DT_EMBASSY
+  // The foreground loop observes release even when there is no new event.
+  // A held finger must not select the next screen or keep restarting a sweep.
+  static bool lifting;
+  if (config.touch_ok && touch_raw(&rx, &ry)) {
+    lifting = false;
+    if (!touch_down) operation_requested |= OP_TOUCH;
+  } else if (touch_down) {
+    if (lifting) touch_down = 0;  // tolerate a single missing pressure sample
+    lifting = true;
+  }
+#else
   if (config.touch_ok && touch_raw(&rx, &ry)) operation_requested |= OP_TOUCH;
+#endif
 }
 
 //------------------------------------------------------------------------------
