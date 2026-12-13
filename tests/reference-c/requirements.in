@@ -1,0 +1,3 @@
+# Python packages of the reference oracle driver (gen.py, verify.py, controls).
+# Exact pins; requirements.txt adds the hashes (uv pip compile --generate-hashes).
+unicorn==2.1.4
