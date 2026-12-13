@@ -9,7 +9,7 @@ analyzer and fonts come from [DipStick Lite 0.15](rust/backend/dipstick/README.m
 
 | Board | Rust DipStick status |
 | --- | --- |
-| NanoVNA-H (STM32F072) | Embassy is the default. The linked firmware passes Cortex-M0 tests. Hardware verification of this version is pending. |
+| NanoVNA-H (STM32F072) | Embassy is the default. Verified on hardware with a calibrated 101-point USB sweep. See [test results](rust/boards/nanovna-h-embassy/#hardware-check). |
 | NanoVNA-H4 | Planned. The [Rust H4 instrument](rust/boards/nanovna-h4-embassy/) and upstream C DipStick are separate builds. |
 | SYSJOINT NanoVNA-F V2 | Planned. The [experimental C port](NANOVNA_F_V2/) documents the hardware and LCD variants. |
 
