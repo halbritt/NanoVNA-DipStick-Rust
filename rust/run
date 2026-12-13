@@ -1,0 +1,512 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")"
+# A caller such as `git rebase --exec` exports the place of its own repository.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+workspace=$(basename "$(git rev-parse --show-toplevel)")  # c-source-guard: allow (the name of the checkout)
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/build/nanovna-rust-port/$workspace}
+arm_bin=${ARM_GCC_BIN:-$HOME/.cache/toolchains/gcc-arm-none-eabi-8-2018-q4-major/bin}
+h=thumbv6m-none-eabi
+h4=thumbv7em-none-eabihf
+# Tests and probes take the C firmware sources from this copy of the baseline.
+checks/c-baseline >/dev/null
+
+host_test() {
+    cargo test --locked --workspace --exclude nanovna-h --exclude nanovna-h4 --exclude nanovna-h4-embassy
+}
+
+size_probes() {
+    local manifest
+    for manifest in crates/vna-core/tests/{t06_size,t08c_size}/Cargo.toml; do
+        cargo build --manifest-path "$manifest" --locked --release --target "$h"
+        cargo build --manifest-path "$manifest" --locked --release --target "$h4" --features h4
+    done
+}
+
+build() {
+    cargo build --locked --release --target "$1" --package "$2"
+}
+
+# M7 offline default H4 build: Embassy instrument ELF. The retained
+# build-h4 verb below is unchanged and stays the shipping fallback
+# until M8 (plan M7/M9, DECISION rev6).
+build_h4_embassy() {
+    cargo build --locked --release --target "$h4" -p nanovna-h4-embassy --features instrument "$@"
+}
+
+build_panel() {
+    cargo build --locked --release --target "$h" -p nanovna-h --features "$panel" "$@"
+}
+
+sizes() {
+    build "$h" nanovna-h
+    build "$h4" nanovna-h4
+    build_h4_embassy
+    checks/size-report "$CARGO_TARGET_DIR/$h/release/nanovna-h" "$arm_bin" --package nanovna-h --target "$h" --features '(none)' --linker-kind retained-lld
+    checks/size-report "$CARGO_TARGET_DIR/$h4/release/nanovna-h4" "$arm_bin" --package nanovna-h4 --target "$h4" --features '(none)' --linker-kind retained-lld
+    # M7: Embassy H4 is the offline default H4 size; retained above stays.
+    checks/size-report "$CARGO_TARGET_DIR/$h4/release/nanovna-h4-embassy" "$arm_bin" --package nanovna-h4-embassy --target "$h4" --features instrument --linker-kind retained-lld
+}
+
+# Embassy gate (plan M6, EMBASSY-PORT-PLAN.md): runs every Embassy-related
+# check that exists today and FAILS by name for each piece that does not
+# exist yet. A missing Embassy ELF or a not-yet-re-pointed harness must
+# never read as a pass. Retained-backend prerequisites are labelled
+# RETAINED-PASS so retained evidence is never counted as Embassy evidence
+# (FEASIBILITY.md §5.3/F8). Retained `check` omits boot, transport,
+# boundary, stack, negative, check-headless and h4_i2c; this verb names
+# each of them (negative runs as retained, the rest fail as
+# not-yet-re-pointed) without changing retained `check` semantics.
+# Hook-by-hook status: docs/rust-port/EMBASSY-HARNESS.md.
+check_embassy() {
+    local fail=0 harness p4_elf_ok=0 elf size_out
+    embassy_fail() { echo "check-embassy: FAIL $1 - $2"; fail=1; }
+    embassy_pass() { echo "check-embassy: PASS $1 - $2"; }
+    retained_pass() { echo "check-embassy: RETAINED-PASS $1 - $2 (retained backend, not Embassy evidence)"; }
+
+    # Same Unicorn-python fallback as checks/instrument-images, so the
+    # M7 default `check` keeps working where only the cache venv has
+    # Unicorn. An explicit BOOT_PYTHON always wins.
+    if [[ -z ${BOOT_PYTHON:-} ]] && ! python3 -c 'import unicorn' >/dev/null 2>&1 && [[ -x $HOME/.cache/nanovna-rust-feasibility/link-probe/venv/bin/python ]]; then
+        BOOT_PYTHON=$HOME/.cache/nanovna-rust-feasibility/link-probe/venv/bin/python
+        export BOOT_PYTHON
+    fi
+
+    echo "check-embassy: Embassy H4 gate; degraded/missing pieces FAIL by name below"
+
+    # Embassy tooling that exists today.
+    if python3 -B checks/size/stack/bound.py selftest >/dev/null 2>&1; then
+        embassy_pass bound-selftest "bound.py synthetic self-test (P4 tool readiness)"
+    else
+        embassy_fail bound-selftest "bound.py self-test failed; P4 tool is broken"
+    fi
+    if python3 -c 'import tomllib; tomllib.load(open("checks/size/stack/h4-embassy.toml", "rb"))'; then
+        embassy_pass p4-profile-parse "checks/size/stack/h4-embassy.toml parses as TOML"
+    else
+        embassy_fail p4-profile-parse "checks/size/stack/h4-embassy.toml missing or unparsable"
+    fi
+
+    # Embassy dependencies, board package and ELF.
+    if grep -q 'name = "embassy-executor"' Cargo.lock && cargo metadata --locked --format-version 1 >/dev/null 2>&1; then
+        embassy_pass embassy-deps "embassy-* pins locked in Cargo.lock; cargo metadata --locked succeeds"
+    else
+        embassy_fail embassy-deps "no embassy-* packages in Cargo.lock or cargo metadata --locked failed (M0 pins)"
+    fi
+    if [[ -f boards/nanovna-h4-embassy/Cargo.toml ]]; then
+        embassy_pass embassy-board-package "boards/nanovna-h4-embassy is a workspace member"
+        # P1 as a landed gate: locked dummy-driver probe in the board
+        # package, emitted bytes compared against the pinned-C audit.
+        local p1_out p1_kind p1_hex p1_ok=1
+        p1_out=$(cargo test --locked -p nanovna-h4-embassy --test p1_probe -- --nocapture --test-threads=1 2>&1) || p1_ok=0
+        for p1_kind in device config string3-serial-fallback; do
+            p1_hex=$(echo "$p1_out" | sed -n "s/^P1HEX $p1_kind //p" | head -1)
+            if [[ -z $p1_hex ]] || ! "${BOOT_PYTHON:-python3}" -B checks/usb_p1.py compare --kind "$p1_kind" --hex "$p1_hex" >/dev/null; then
+                p1_ok=0
+            fi
+        done
+        echo "$p1_out" | grep -q '^P1STALL bos$' || p1_ok=0
+        echo "$p1_out" | grep -q '^P1STALL qualifier$' || p1_ok=0
+        if [[ $p1_ok -eq 1 ]]; then
+            embassy_pass p1-probe "locked dummy-driver probe emits byte-exact device/config/serial (usb_p1.py compare) and stalls BOS + DEVICE_QUALIFIER at bcdUSB 0x0110"
+        else
+            embassy_fail p1-probe "board-package P1 probe failed or its bytes diverge from the pinned-C audit (see cargo test output above)"
+            echo "$p1_out" | tail -20
+        fi
+        # P3 slice: release link, then the plan M0 arithmetic on the
+        # size-report numbers. L4/M1 landed its drivers, so its three
+        # allowances (RTC 1,000 + flash 500 + clock/system 800 = 2,300 B)
+        # are replaced by the measured link delta in the figure below.
+        # L6/M3 landed I2C1 + I2S/audio (allowances 1,200 + 700 =
+        # 1,900 B, measured combined delta +2,864 B over the 122,904 B
+        # M1 slice on its own base). L5/M2 landed with no allowance row
+        # of its own (the W1 slice claimed the transport shapes were
+        # already in the link): +6,980 B over the same 122,904 B M1
+        # link on its own base. Combined remaining allowances are
+        # 9,216 - 2,300 (L4) - 1,900 (L6) = 5,016 B (SPI 2,000 +
+        # ADC/DAC/GPIO/EXTI 1,400 + unassigned 1,616; board README).
+        # The size-shrink lane then replaced the BufferedUart pumps
+        # with a PAC USART1 IRQ on the same rings (-3,008 B) and
+        # shared the ring slice ends (-40 B): combined linked
+        # 129,676 B, projection 134,692 B. The check below still
+        # fails loudly if the projection goes over the ceiling.
+        # L7/M4 then landed SPI1+DMA and ADC/DAC/GPIO/EXTI,
+        # replacing their 2,000 + 1,400 = 3,400 B allowances with
+        # the measured combined delta (board README). L8/M5 storage
+        # then measured a 0 B delta: SdCard/SdDisk/C FatFs were
+        # already live in the instrument link via vna-app over the
+        # M4 Spi type, and boards/.../src/sd.rs only spells that
+        # scoped construction for the probe. No allowances remain,
+        # so the check below is the final driver P3: linked alone
+        # <= 139,584 (owner-approved Q5 reserve cut 2026-12-10:
+        # 5,824 B reserve, DECISION rev 6 amendment). The 1,616 B
+        # unassigned margin is now plain headroom inside the
+        # ceiling, not an allowance. It fails loudly on growth.
+        # M8 ADC boot-hang fix (bounded ADC/flash polls + async
+        # calibration clock, COMPAT.md) spent 240 B of that
+        # headroom under the lead's <= 139,584 authorization:
+        # linked re-measured 138,208 B, headroom now 1,376 B.
+        # M8 pin-mode fix (PA15 LCD_RESET output + SPI chip
+        # selects driven at board setup, board README audit)
+        # spent 72 B more: linked re-measured 138,280 B,
+        # headroom now 1,304 B.
+        # At least 2,048 B main SRAM free after the stack placeholder.
+        local flash free
+        elf="$CARGO_TARGET_DIR/$h4/release/nanovna-h4-embassy"
+        if cargo build --locked --release --target "$h4" -p nanovna-h4-embassy --features instrument >/dev/null 2>&1 && [[ -f $elf ]]; then
+            p4_elf_ok=1
+            size_out=$(checks/size-report "$elf" "$arm_bin" --package nanovna-h4-embassy --target "$h4" --features instrument --linker-kind retained-lld)
+            echo "check-embassy: $size_out"
+            flash=$(echo "$size_out" | sed -n 's/.*flash \([0-9]*\) B.*/\1/p' | head -1)
+            free=$(echo "$size_out" | sed -n 's/.*free below DFU \([0-9]*\) B.*/\1/p' | head -1)
+            if [[ -n $flash && -n $free ]] && (( flash <= 138280 && flash <= 139584 && free >= 2048 )); then
+                embassy_pass p3-slice-arithmetic "linked flash $flash B + 0 B remaining allowances = $flash B <= 139,584 B ceiling (5,824 B reserve, owner-approved 2026-12-10), headroom $((139584 - flash)) B; $free B main SRAM free (driver P3 final after M5; missing call shapes are named in the board README)"
+            else
+                embassy_fail p3-slice-arithmetic "linked flash ${flash:-?} B and free SRAM ${free:-?} B break the final driver P3 (linked <= 139,584 B ceiling with 0 B allowances and <= 138,280 B measured at M8 pin-mode fix, >= 2,048 B free)"
+            fi
+            embassy_pass embassy-elf "release ELF links for $h4 with draft link_f303.x (P4 bound runs below; Unicorn re-pointing still fails by name)"
+        else
+            embassy_fail embassy-elf "release build of nanovna-h4-embassy --features instrument failed; cannot run size-report or P3 arithmetic"
+        fi
+    else
+        embassy_fail embassy-board-package "boards/nanovna-h4-embassy/Cargo.toml does not exist (L3 parallel split not landed)"
+        embassy_fail embassy-elf "no Embassy ELF: cannot run size-report, P3 fit (<=139,584 B), P4 bound.py, or any adapted Unicorn check"
+    fi
+    # P4: single-MSP stack bound on the ELF built above, with a
+    # full-DWARF pair in a separate target dir (check-headless pattern).
+    # PASS requires bound.py to actually run (exit 0 means every site
+    # resolved and bound <= profile size), the profile size to be the
+    # required .stack (bound + >=256 B, 8-aligned; placed at M6 as
+    # __stack_size__ in link_f303.x, recorded in the profile header),
+    # and the stack actually placed in this ELF (size-report MSP) to
+    # contain the bound. Any other outcome FAILs with the bound.py output.
+    if [[ $p4_elf_ok -eq 1 ]]; then
+        local p4_out="$CARGO_TARGET_DIR/embassy-p4-check" p4_dwarf bound_out p4_bound p4_size p4_placed
+        p4_dwarf="$p4_out/dwarf/$h4/release/nanovna-h4-embassy"
+        if ! CARGO_PROFILE_RELEASE_DEBUG=2 cargo build --locked --release --target "$h4" -p nanovna-h4-embassy --features instrument --target-dir "$p4_out/dwarf" >/dev/null 2>&1; then
+            embassy_fail p4-stack-bound "full-DWARF pair build failed (CARGO_PROFILE_RELEASE_DEBUG=2 into $p4_out/dwarf); bound.py not run"
+        elif bound_out=$(python3 -B checks/size/stack/bound.py "$elf" --dwarf "$p4_dwarf" --assume checks/size/stack/h4-embassy.toml --json "$p4_out/stack.json" 2>&1); then
+            echo "check-embassy: bound.py: $bound_out"
+            p4_bound=$(echo "$bound_out" | sed -n 's/.*bound \([0-9]*\) B of \([0-9]*\) B.*/\1/p' | head -1)
+            p4_size=$(echo "$bound_out" | sed -n 's/.*bound \([0-9]*\) B of \([0-9]*\) B.*/\2/p' | head -1)
+            p4_placed=$(echo "$size_out" | sed -n 's/.*MSP \([0-9]*\) B.*/\1/p' | head -1)
+            if [[ -n $p4_bound && -n $p4_size && -n $p4_placed ]] && (( p4_size >= p4_bound + 256 && p4_size % 8 == 0 && p4_placed == p4_size )); then
+                embassy_pass p4-stack-bound "bound.py MSP bound $p4_bound B on the current Embassy instrument ELF (184 sites, full-DWARF pair); required .stack $p4_size B = bound + $((p4_size - p4_bound)) B (>=256, 8-aligned) placed as __stack_size__ in link_f303.x and present in this ELF ($p4_placed B, SRAM free $((free)) B after placement; h4-embassy.toml header)"
+            else
+                embassy_fail p4-stack-bound "bound.py ran but arithmetic fails: bound ${p4_bound:-?} B, profile size ${p4_size:-?} B (need >= bound+256, 8-aligned), placed MSP ${p4_placed:-?} B (need == profile size as placed in link_f303.x)"
+            fi
+        else
+            embassy_fail p4-stack-bound "bound.py failed on the Embassy ELF (unresolved or stale h4-embassy.toml sites; re-derive, do not relax): $(echo "$bound_out" | tail -3)"
+        fi
+    else
+        embassy_fail p4-stack-bound "no Embassy ELF built in this run; bound.py not run (stale target artifacts do not count)"
+    fi
+
+    # M1 boot harness: re-pointed and run on the Embassy ELF above
+    # (checks/boot.py --embassy). It prints its own NOT-RUN items.
+    if [[ -n ${elf:-} && -f ${elf:-} ]] && "${BOOT_PYTHON:-python3}" -B checks/boot.py --embassy "$elf"; then
+        embassy_pass repoint-boot "boot.py --embassy ran on the Embassy ELF (reset/pre_init, platform bits, warm/fresh RTC, DIRECT flash/DFU)"
+    else
+        embassy_fail repoint-boot "boot.py --embassy failed or no Embassy ELF (needs BOOT_PYTHON with unicorn, as other Unicorn verbs)"
+    fi
+    # M3 I2C oracle + P5 audio accounting: re-pointed and run on the
+    # Embassy ELF (checks/h4_i2c.py --embassy, checks/audio_p5.py).
+    # They print their own NOT-RUN items.
+    if [[ -n ${elf:-} && -f ${elf:-} ]] && "${BOOT_PYTHON:-python3}" -B checks/h4_i2c.py --embassy "$elf"; then
+        embassy_pass repoint-h4_i2c "h4_i2c.py --embassy ran on the Embassy ELF (20 cases, 14 PE=0 retries, 256/257 RELOAD wrap)"
+    else
+        embassy_fail repoint-h4_i2c "h4_i2c.py --embassy failed or no Embassy ELF (needs BOOT_PYTHON with unicorn, as other Unicorn verbs)"
+    fi
+    if [[ -n ${elf:-} && -f ${elf:-} ]] && "${BOOT_PYTHON:-python3}" -B checks/audio_p5.py "$elf"; then
+        embassy_pass p5-audio "audio_p5.py ran on the Embassy ELF (copy/race rejects, IRQ insn count, PRIMASK census, CPI-cap model; frozen cycle model named NOT-RUN inside)"
+    else
+        embassy_fail p5-audio "audio_p5.py failed or no Embassy ELF (needs BOOT_PYTHON with unicorn, as other Unicorn verbs)"
+    fi
+    # M2 transport harness: re-pointed and run on the Embassy ELF
+    # (checks/transport.py --embassy). It prints its own NOT-RUN items.
+    if [[ -n ${elf:-} && -f ${elf:-} ]] && "${BOOT_PYTHON:-python3}" -B checks/transport.py --embassy "$elf"; then
+        embassy_pass repoint-transport "transport.py --embassy ran on the Embassy ELF (CDC echo via rings, reset flush, full-ring 100 ms timeout + generation recovery, USART timeout + baud validation)"
+    else
+        embassy_fail repoint-transport "transport.py --embassy failed or no Embassy ELF (needs BOOT_PYTHON with unicorn, as other Unicorn verbs)"
+    fi
+    # M4 boundary harness: re-pointed (checks/boundary.py --embassy)
+    # on a size-probe ELF carrying the E5-style probe cases against
+    # the real SPI/ADC/DAC/EXTI drivers. It prints its own NOT-RUN
+    # items (I2C, SD modal, IRQ delivery timing).
+    local probe_dir="$CARGO_TARGET_DIR/embassy-boundary" probe_elf
+    probe_elf="$probe_dir/$h4/release/nanovna-h4-embassy"
+    if cargo build --locked --release --target "$h4" -p nanovna-h4-embassy --features size-probe --target-dir "$probe_dir" >/dev/null 2>&1 && [[ -f $probe_elf ]] && "${BOOT_PYTHON:-python3}" -B checks/boundary.py --embassy "$probe_elf"; then
+        embassy_pass repoint-boundary "boundary.py --embassy ran on the size-probe Embassy ELF (SPI overlap/Drop-join, timeout latch + RCC reset, CCM bounce, DAC mask, VBAT cache/<100, AWD mask, EXTI ring overflow, NVIC CH2/3 masked + CH4 0x30, CH4 flags untouched)"
+    else
+        embassy_fail repoint-boundary "boundary.py --embassy failed or the size-probe ELF did not build (needs BOOT_PYTHON with unicorn)"
+    fi
+    # M5 storage harnesses: re-pointed (checks/stack.py --embassy,
+    # checks/h4_exfat.py --embassy) on the same size-probe ELF,
+    # whose probe cases 1/17 run the SD modal through Spi1Dma.
+    # They print their own NOT-RUN items (retained two-stack
+    # depths; full-session exFAT evidence).
+    local probe_paint=0 exfat_paint=0 stack_probe_out exfat_out
+    if [[ -f $probe_elf ]] && stack_probe_out=$("${BOOT_PYTHON:-python3}" -B checks/stack.py --embassy "$probe_elf" 2>&1); then
+        echo "$stack_probe_out"
+        probe_paint=$(echo "$stack_probe_out" | sed -n 's/.*MSP high-water (boot + modal, paint scan) \([0-9]*\) B.*/\1/p' | head -1)
+        embassy_pass repoint-stack "stack.py --embassy ran on the size-probe Embassy ELF (FAT12 SD modal via Spi1Dma, ACMD41 10 ms retry, MSP paint high-water ${probe_paint:-?} B within .stack)"
+    else
+        [[ -n ${stack_probe_out:-} ]] && echo "$stack_probe_out"
+        embassy_fail repoint-stack "stack.py --embassy failed or the size-probe ELF did not build (needs BOOT_PYTHON with unicorn)"
+    fi
+    if [[ -f $probe_elf ]] && exfat_out=$("${BOOT_PYTHON:-python3}" -B checks/h4_exfat.py --embassy "$probe_elf" 2>&1); then
+        echo "$exfat_out"
+        exfat_paint=$(echo "$exfat_out" | grep -o 'MSP [0-9]* B' | grep -o '[0-9]*' | sort -n | tail -1)
+        embassy_pass repoint-h4_exfat "h4_exfat.py --embassy ran on the size-probe Embassy ELF (LFN write/remount/verify/unlink on FAT12/FAT32/exFAT via Spi1Dma; max MSP paint ${exfat_paint:-?} B)"
+    else
+        [[ -n ${exfat_out:-} ]] && echo "$exfat_out"
+        embassy_fail repoint-h4_exfat "h4_exfat.py --embassy failed or the size-probe ELF did not build (needs BOOT_PYTHON with unicorn)"
+    fi
+    # M5 hook provenance: the instrument ELF must carry the FatFs
+    # C hooks from vna-fatfs itself and no retained RTOS glue
+    # symbols (zero libretained.a objects in the Embassy link).
+    if [[ -n ${elf:-} && -f ${elf:-} ]] && "$arm_bin/arm-none-eabi-nm" "$elf" > "$CARGO_TARGET_DIR/.l8-nm.$$" 2>/dev/null && grep -q ' T disk_initialize$' "$CARGO_TARGET_DIR/.l8-nm.$$" && grep -q ' T get_fattime$' "$CARGO_TARGET_DIR/.l8-nm.$$" && ! grep -Eq ' (chThd|chSys|_port_|vna_stream_|vna_cdc_connected)' "$CARGO_TARGET_DIR/.l8-nm.$$"; then
+        embassy_pass retained-objects "instrument ELF exports disk_*/get_fattime (vna-fatfs bindings) and contains no retained RTOS glue symbols (chThd*/chSys*/_port_*/vna_stream_*)"
+    else
+        embassy_fail retained-objects "instrument ELF missing vna-fatfs hook exports or contains retained RTOS glue symbols (libretained.a must contribute zero objects)"
+    fi
+    rm -f "$CARGO_TARGET_DIR/.l8-nm.$$"
+    # M7 provenance exit: release link map must name zero objects from
+    # ChibiOS/libretained.a/usbcfg/retained glue; pinned FatFs archive
+    # is copied + SHA-256-recorded beside the ELF.
+    if [[ -n ${elf:-} && -f ${elf:-} ]] && python3 -B checks/embassy-provenance.py "$elf" "$CARGO_TARGET_DIR" "$arm_bin"; then
+        embassy_pass link-map-provenance "release link map (boards/nanovna-h4-embassy/build.rs --Map) names zero retained-backend objects; pinned libfatfs.a copied and SHA-256-recorded beside the ELF (<elf>.libfatfs.a, <elf>.provenance)"
+    else
+        embassy_fail link-map-provenance "embassy-provenance.py failed: link map missing, retained-backend object present, or FatFs archive not a link input (plan M7 exit)"
+    fi
+    # M6 linked instrument scenarios on the Embassy instrument ELF
+    # (checks/instrument_stack.py --embassy): production boot and
+    # step loop, console over the USB ring seams (DIRECT), audio/TIM2
+    # handlers on the live MSP at the firmware WFI, MSP paint read
+    # per scenario. Retained judges reused (scan gammas, sd_list
+    # bytes, capture frame, flash oracle via the flash item below).
+    local inst_paint=0 inst_ok=1 inst_out sc_paint
+    if [[ -n ${elf:-} && -f ${elf:-} ]]; then
+        for embassy_scenario in version capture queue-full sd-list dma-recovery scan; do
+            if inst_out=$("${BOOT_PYTHON:-python3}" -B checks/instrument_stack.py "$elf" --embassy --scenario "$embassy_scenario" 2>&1); then
+                echo "$inst_out"
+                sc_paint=$(echo "$inst_out" | sed -n 's/.*MSP paint \([0-9]*\) B.*/\1/p' | head -1)
+                [[ -n $sc_paint ]] && (( sc_paint > inst_paint )) && inst_paint=$sc_paint
+            else
+                echo "$inst_out"
+                inst_ok=0
+                break
+            fi
+        done
+    else
+        inst_ok=0
+    fi
+    if [[ $inst_ok -eq 1 ]]; then
+        embassy_pass repoint-instrument_stack "instrument_stack.py --embassy ran 6 scenarios (version, capture, queue-full, sd-list, dma-recovery, scan) production-path on the Embassy instrument ELF; console via USB ring seams (DIRECT) and MSP paint max $inst_paint B"
+    else
+        embassy_fail repoint-instrument_stack "instrument_stack.py --embassy failed on the Embassy instrument ELF (needs BOOT_PYTHON with unicorn): $(echo "${inst_out:-no ELF}" | tail -2)"
+    fi
+    local flashsc_out
+    if [[ -n ${elf:-} && -f ${elf:-} ]] && flashsc_out=$("${BOOT_PYTHON:-python3}" -B checks/instrument_stack.py "$elf" --embassy --scenario flash-persistence 2>&1); then
+        echo "$flashsc_out"
+        embassy_pass repoint-instrument_flash "instrument_flash judges via instrument_stack.py --embassy flash-persistence: save/reset-restore/checksum-fallback on C-oracle record bytes (Embassy model: erase/unlock code hooks + saved-range store hook; KEYR register sequence itself judged in boot.py --embassy DIRECT flash cases)"
+    else
+        [[ -n ${flashsc_out:-} ]] && echo "$flashsc_out"
+        embassy_fail repoint-instrument_flash "instrument_stack.py --embassy --scenario flash-persistence failed on the Embassy instrument ELF (needs BOOT_PYTHON with unicorn)"
+    fi
+    # Dynamic paint vs the static P4 bound (plan M6 static+dynamic
+    # gate), reported separately: paint is observed high-water,
+    # bound is the proved worst case.  Paint above the bound would
+    # refute it; paint + 104 B exception frame must fit placement.
+    local paint_max=$inst_paint
+    (( ${probe_paint:-0} > paint_max )) && paint_max=$probe_paint
+    (( ${exfat_paint:-0} > paint_max )) && paint_max=$exfat_paint
+    if [[ $inst_ok -eq 1 && -n ${p4_bound:-} && -n ${p4_placed:-} ]] && (( paint_max > 0 && paint_max <= p4_bound && paint_max + 104 <= p4_placed )); then
+        embassy_pass paint-vs-bound "dynamic MSP paint max $paint_max B (instrument scenarios $inst_paint B, SD modal probe ${probe_paint:-?} B, exFAT probe ${exfat_paint:-?} B) <= static P4 bound $p4_bound B, and paint + 104 B exception frame fits the placed $p4_placed B stack; paint and bound reported separately per plan M6 (paint 1,344-1,496 B class on instrument scenarios at M6)"
+    else
+        embassy_fail paint-vs-bound "dynamic paint ${paint_max:-?} B vs static P4 bound ${p4_bound:-?} B / placed ${p4_placed:-?} B: paint above the bound refutes it, paint + 104 B above placement overflows, or a scenario above did not run"
+    fi
+    local rf_ok=1 rf_out
+    if [[ -n ${elf:-} && -f ${elf:-} ]]; then
+        for embassy_scenario in rf-recovery rf-power-auto rf-power-stale; do
+            if rf_out=$("${BOOT_PYTHON:-python3}" -B checks/instrument_stack.py "$elf" --embassy --scenario "$embassy_scenario" 2>&1); then
+                echo "$rf_out"
+            else
+                echo "$rf_out"
+                rf_ok=0
+                break
+            fi
+        done
+    else
+        rf_ok=0
+    fi
+    if [[ $rf_ok -eq 1 ]]; then
+        embassy_pass repoint-instrument_rf "instrument_rf.py RfRecovery/RfPower judges ran unchanged on the Embassy instrument ELF via instrument_stack.py --embassy (rf-recovery, rf-power-auto, rf-power-stale; PROD step loop and I2C register model, DIRECT USB ring seams; AppState config/props offsets asserted against the DWARF pair by instrument_rf.app_layout)"
+    else
+        embassy_fail repoint-instrument_rf "instrument_stack.py --embassy RF scenarios failed on the Embassy instrument ELF (needs BOOT_PYTHON with unicorn): $(echo "${rf_out:-no ELF}" | tail -2)"
+    fi
+    local modal_ok=1 modal_out
+    if [[ -n ${elf:-} && -f ${elf:-} ]]; then
+        for embassy_scenario in script-busy save-wait script-display script-display-uart; do
+            if modal_out=$("${BOOT_PYTHON:-python3}" -B checks/instrument_stack.py "$elf" --embassy --scenario "$embassy_scenario" 2>&1); then
+                echo "$modal_out" | grep -aE 'Nested|Display records|embassy (script|save)'
+            else
+                echo "$modal_out" | tail -20
+                modal_ok=0
+                break
+            fi
+        done
+    else
+        modal_ok=0
+    fi
+    if [[ $modal_ok -eq 1 ]]; then
+        embassy_pass repoint-instrument_modal "ModalConsole judges ran over the ring seams on the Embassy instrument ELF via instrument_stack.py --embassy (script-busy, save-wait, script-display, script-display-uart; PROD step loop/dialog/Cdc-Uart write waits, DIRECT prime seam fill and host drain at the judged write, display records judged at Spi1Dma::begin; MSP depth at the judged wait against the placed .stack)"
+    else
+        embassy_fail repoint-instrument_modal "instrument_stack.py --embassy modal scenarios failed on the Embassy instrument ELF (needs BOOT_PYTHON with unicorn): $(echo "${modal_out:-no ELF}" | tail -2)"
+    fi
+    local touch_out
+    if [[ -n ${elf:-} && -f ${elf:-} ]] && touch_out=$("${BOOT_PYTHON:-python3}" -B checks/h4_touch.py "$elf" --embassy 2>&1); then
+        echo "$touch_out"
+        embassy_pass repoint-h4_touch "h4_touch.py --embassy ran on the Embassy instrument ELF: same TouchHardwareModel/stages/final judges and controls (6 ADC1_2 IRQs, mask-in-ISR by IER state, rearm per tap, modal taps, exact positions; PROD TIM3/ADC2 register model, DIRECT ring-seam console and MSP handler delivery)"
+    else
+        [[ -n ${touch_out:-} ]] && echo "$touch_out" | tail -20
+        embassy_fail repoint-h4_touch "h4_touch.py --embassy failed on the Embassy instrument ELF (needs BOOT_PYTHON with unicorn)"
+    fi
+    # The one un-intercepted endpoint-level USB test (plan M2): bytes
+    # through the real embassy-usb control machine and CDC-ACM data
+    # endpoints over the Driver trait, plus the SPSC ring host tests.
+    local ep_out ep_ok=1
+    ep_out=$(cargo test --locked -p nanovna-h4-embassy --test usb_endpoint --test ring_spsc -- --nocapture --test-threads=1 2>&1) || ep_ok=0
+    echo "$ep_out" | grep -q 'USBEP echo-ok' || ep_ok=0
+    if [[ $ep_ok -eq 1 ]]; then
+        embassy_pass unintercepted-usb "host endpoint test: GET_DESCRIPTOR + SET_CONFIGURATION through UsbDevice, OUT -> read_packet -> write_packet -> IN echo through CdcAcmClass (dummy only below the Driver trait); ring host tests pass"
+    else
+        embassy_fail unintercepted-usb "endpoint-level USB test failed (plan M2 / FEASIBILITY.md §5.3)"
+        echo "$ep_out" | tail -20
+    fi
+
+    # Retained prerequisites that exist and run today. `negative` is one of
+    # the verbs retained `check` omits; the other omitted verbs (boot,
+    # transport, boundary, stack, check-headless, h4_i2c) are named above
+    # as not-yet-re-pointed instead of being silently skipped here.
+    if checks/c-source-guard >/dev/null; then
+        retained_pass c-source-guard "pinned C baseline isolation holds"
+    else
+        embassy_fail c-source-guard "retained c-source-guard failed"
+    fi
+    if checks/matrix >/dev/null; then
+        retained_pass matrix "MATRIX.md consistent with HEAD tests"
+    else
+        embassy_fail matrix "retained matrix check failed"
+    fi
+    if checks/storage-boundary; then
+        retained_pass negative "storage-boundary link probes reject oversized retained images"
+    else
+        embassy_fail negative "retained storage-boundary check failed"
+    fi
+    if checks/storage-boundary-embassy; then
+        embassy_pass negative-embassy "P6 Embassy linker cases reject flash-crossing, DMA-in-CCM, non-GRAPH-in-CCM"
+    else
+        embassy_fail negative-embassy "P6 Embassy linker negative check failed"
+    fi
+    if "${BOOT_PYTHON:-python3}" -B checks/usb_p1.py >/dev/null && "${BOOT_PYTHON:-python3}" -B checks/usb_p1.py verify-pinned >/dev/null; then
+        embassy_pass usb-p1 "P1 descriptor byte-audit expectations anchored to pinned USB configuration source"
+    else
+        embassy_fail usb-p1 "P1 descriptor byte-audit harness failed"
+    fi
+
+    if [[ $fail -ne 0 ]]; then
+        echo "check-embassy: FAILED - Embassy gate is not green; every FAIL line above names a missing piece" >&2
+        return 1
+    fi
+    echo "check-embassy: passed"
+}
+
+case "${1:-}" in
+    test) host_test ;;
+    build-h) build "$h" nanovna-h ;;
+    build-headless|check-headless|build-dipstick|check-dipstick)
+        panel=${1#*-}
+        if [[ $panel == dipstick ]]; then
+            export VERSION=${VERSION:-1.2.50-h1-ds0.15}
+        fi
+        build_panel
+        [[ $1 == check-* ]] || exit 0
+        out="$CARGO_TARGET_DIR/$panel-check"
+        CARGO_PROFILE_RELEASE_DEBUG=2 build_panel --target-dir "$out/dwarf"
+        image="$CARGO_TARGET_DIR/$h/release/nanovna-h"
+        dwarf="$out/dwarf/$h/release/nanovna-h"
+        "$arm_bin/arm-none-eabi-objcopy" -O binary "$image" "$out/firmware.bin"
+        checks/size-report "$image" "$arm_bin" --package nanovna-h --target "$h" --features "$panel" --linker-kind retained-lld
+        python=${BOOT_PYTHON:-python3}
+        "$python" -B checks/size/stack/bound.py "$image" --dwarf "$dwarf" \
+            --assume "checks/size/stack/h-$panel.toml" --json "$out/stack.json"
+        PYTHONPATH="${HEADLESS_PYTHON_SRC:-../tools/nanovna-serial/src}${PYTHONPATH:+:$PYTHONPATH}" \
+            "$python" -B checks/headless_interop.py "$image"
+        ;;
+    build-h4) build "$h4" nanovna-h4 ;;
+    build-h4-embassy) build_h4_embassy ;;
+    size) sizes ;;
+    size-probes) size_probes ;;
+    stack|boundary)
+        target="$CARGO_TARGET_DIR/stack"
+        cargo build --locked --release --target "$h" -p nanovna-h --features stack-probe --target-dir "$target"
+        if [[ $1 == stack ]]; then
+            "${BOOT_PYTHON:-python3}" -B checks/stack.py "$target/$h/release/nanovna-h"
+        else
+            cargo build --locked --release --target "$h4" -p nanovna-h4 --features stack-probe --target-dir "$target"
+            "${BOOT_PYTHON:-python3}" -B checks/boundary.py "$target/$h/release/nanovna-h" "$target/$h4/release/nanovna-h4"
+        fi
+        ;;
+    e1|e1-h4|plain)
+        chip=$h
+        board=nanovna-h
+        features=()
+        features_label='(none)'
+        case "$1" in
+            e1) label=e1-retained; features=(--features size-probe); features_label=size-probe ;;
+            e1-h4) label=e1-retained-h4; chip=$h4; board=nanovna-h4; features=(--features size-probe); features_label=size-probe ;;
+            plain) label=plain-retained ;;
+        esac
+        target="$CARGO_TARGET_DIR/$label"
+        mkdir -p "$target"
+        cargo build --message-format=json-render-diagnostics --locked --release --target "$chip" --package "$board" \
+            "${features[@]}" --target-dir "$target" > "$target/outputs.jsonl"
+        map_path=$(python3 - "$target/outputs.jsonl" <<'PYMAP'
+import json
+from pathlib import Path
+import sys
+with open(sys.argv[1]) as source:
+    messages = (json.loads(line) for line in source)
+    paths = [Path(m["out_dir"])/"firmware.map" for m in messages if m.get("reason")=="build-script-executed"]
+maps = [p for p in paths if p.is_file()]
+if len(maps) != 1:
+    raise SystemExit(f"expected the firmware map from one board build, got {maps}")
+print(maps[0])
+PYMAP
+)
+        checks/size-report "$target/$chip/release/$board" "$arm_bin" --map "$map_path" --package "$board" --target "$chip" --features "$features_label" --linker-kind retained-lld
+        ;;
+    transport)
+        build "$h" nanovna-h
+        build "$h4" nanovna-h4
+        "${BOOT_PYTHON:-python3}" -B checks/transport.py "$CARGO_TARGET_DIR/$h/release/nanovna-h" "$CARGO_TARGET_DIR/$h4/release/nanovna-h4"
+        ;;
+    negative) checks/storage-boundary ;;
+    negative-embassy) checks/storage-boundary-embassy ;;
+    instrument) checks/instrument-images ;;
+    boot)
+        build "$h" nanovna-h
+        build "$h4" nanovna-h4
+        "${BOOT_PYTHON:-python3}" checks/boot.py "$CARGO_TARGET_DIR/$h/release/nanovna-h" "$CARGO_TARGET_DIR/$h4/release/nanovna-h4"
+        ;;
+    matrix) checks/matrix ;;
+    usb-p1) "${BOOT_PYTHON:-python3}" -B checks/usb_p1.py && "${BOOT_PYTHON:-python3}" -B checks/usb_p1.py verify-pinned ;;
+    # M7: default offline gate. Retained sequence first, unchanged,
+    # then the Embassy H4 gate beside it. Retained stays the shipping
+    # fallback until M8; check-embassy alone runs only the second half.
+    check) checks/c-source-guard; checks/matrix; host_test; size_probes; sizes; checks/instrument-images; check_embassy ;;
+    check-embassy) check_embassy ;;
+    *) echo "usage: rust/run {test|build-h|build-headless|check-headless|build-dipstick|check-dipstick|build-h4|build-h4-embassy|size|size-probes|e1|e1-h4|plain|stack|boundary|transport|negative|negative-embassy|boot|instrument|matrix|usb-p1|check|check-embassy}" >&2; exit 2 ;;
+esac

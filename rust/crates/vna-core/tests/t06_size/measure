@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# Thumb code and read-only data of the T06 probe for each board, next to the C
+# functions it replaces in the baseline images. Usage: measure [--symbols]
+#
+# Three groups. The state group is the setters and getters of vna_core::app.
+# The totals "Rust code and constants" count every section once: the sweep group
+# takes the vna_core::sweep sections and every vna_core::math section (in this
+# probe the FFT, the Kaiser window with its Bessel function, which the transform
+# calls, and the float to integer conversion, which the acquisition calls; only
+# sweep functions reach them); the settings group takes the storage code; the
+# state group is what is left.
+# The sweep group and the settings group are printed row by row: C symbols,
+# then the Rust sections that do their work.
+# The Rust side is counted by section (one per function or constant), so that
+# constants without a symbol count too: anonymous tables and switch tables.
+set -euo pipefail
+
+cd "$(dirname "$0")"
+arm_bin=${ARM_GCC_BIN:-$HOME/.cache/toolchains/gcc-arm-none-eabi-8-2018-q4-major/bin}
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/build/nanovna-rust-port
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$cache/t06-size}
+c_h=${C_ELF_H:-$cache/t03-cb6427c/f072/H.elf}
+c_h4=${C_ELF_H4:-$cache/t03-cb6427c/f303/H4.elf}
+
+# main.c and plot.c at the C baseline. `config` is its 116-byte flash initializer.
+c_symbols='getFrequencyStep get_smooth_factor get_bandwidth_frequency end_measurement_io
+pause_sweep request_to_redraw sweep_capture_is_frozen invalidate_sweep_capture
+get_marker_frequency set_bandwidth mark_imported_sweep set_active_trace set_smooth_factor
+toggle_sweep needInterpolate set_electrical_delay set_s21_offset get_electrical_delay
+reset_sweep_frequency set_trace_channel set_trace_refpos set_trace_scale
+try_begin_measurement_io def_trace restore_sweep_grid set_sweep_points set_power
+getFrequency set_marker_index def_markers set_frequencies set_trace_enable set_trace_type
+load_default_properties update_frequencies set_sweep_frequency config'
+
+# Sweep rows: label; C symbols (regex); Rust sections (regex on the section name,
+# which ends with the mangled name). The C sweep() contains the error-term
+# arithmetic inline and calls cal_interpolate; the Rust sweep contains both
+# inline, and the audio wait. cmd_scan and Thread1 hold more than the Rust
+# function does (arguments and output; thread setup, smoothing and transform
+# calls), so those two rows are not a comparison. The switch table of
+# cal_collect is in its row.
+sweep_rows='sweep + cal_interpolate;^(sweep|cal_interpolate)$;8vna_core5sweep5sweepK|8vna_core5sweep4waitK
+i2s_lld_serve_rx_interrupt;^i2s_lld_serve_rx_interrupt$;[.]t06_audio_block$
+get_sweep_mask;^get_sweep_mask$;10sweep_mask
+reacquire_sweep;^reacquire_sweep$;15reacquire_sweepK|14reacquire_mask
+prepare_touchstone_export;^prepare_touchstone_export$;[.]t06_prepare_touchstone_export$
+cal_collect + calibration_set;^(cal_collect|calibration_set[.][0-9]+)$;[.]t06_cal_collect$|11cal_collectK
+(part of cmd_scan);^cmd_scan$;[.]t06_scan$|8vna_core5sweep4scanK|9scan_mask
+(part of Thread1);^Thread1$;[.]t06_loop_step$|9loop_stepK
+transform_domain + window + FFT;^(transform_domain|kaiser_window_ext|bessel_I0_ext|fft)$;16transform_domain|5sweep6domain9transform|4math3fft|4math6window
+restore_domain_mode + remeasure_import_grid;^(restore_domain_mode|remeasure_import_grid)$;[.]t06_(restore_domain_mode|remeasure_import_grid)$|19restore_domain_mode|21remeasure_import_grid'
+# Settings rows. load_settings is inline in the C main: its row counts the
+# instructions from the call of load_default_properties to the call of
+# plot_set_measure_mode, without the literal pool. The Rust side of each row
+# has the storage code (vna_core::storage) that the compiler placed in it; the
+# last row has the rest of it, against the C recall functions.
+settings_rows='update_backup_data;^update_backup_data$;[.]t06_update_backup$|12backup_words
+load_settings (inline in main);@main;[.]t06_load_settings$|11load_config|9load_slot
+load_properties;^load_properties$;[.]t06_load_properties$|15load_properties
+restore_after_cal_read_error;^restore_after_cal_read_error$;[.]t06_restore_after_cal_read_error$|28restore_after_cal_read_error
+config_recall caldata_recall get_properties;^(config_recall|caldata_recall|get_properties)$;11recall_slot|13recall_config|23apply_loaded_properties|8vna_core7storage'
+settings_rust='[.]t06_(load_settings|load_properties|restore_after_cal_read_error|update_backup)$|8settings|8vna_core7storage'
+sweep_rust='[.]t06_(audio_block|sweep|sweep_mask|reacquire_sweep|prepare_touchstone_export|scan|cal_collect|loop_step|dump_start|restore_domain_mode|remeasure_import_grid)$|8vna_core5sweep|8vna_core4math'
+fatfs_hook_sym=$(awk '!/^[[:space:]]*(#|$)/ { out = (out ? out "|" : "") $1 } END { print "(" out ")" }' ../fatfs_probe_hooks.txt)
+fatfs_hook_sec="^[.]text[.]${fatfs_hook_sym}$"
+
+probe() { # board target [feature]
+    cargo build --locked --release --target "$2" ${3:+--features "$3"} >&2
+    archive=$CARGO_TARGET_DIR/$2/release/libt06_size.a
+    work=$(mktemp -d "$CARGO_TARGET_DIR/probe.XXXXXXXX")
+    object=$("$arm_bin/arm-none-eabi-ar" t "$archive" | grep '^t06_size')
+    (cd "$work" && "$arm_bin/arm-none-eabi-ar" x "$archive" "$object")
+    if "$arm_bin/arm-none-eabi-nm" --defined-only -g "$work/$object" | awk -v allow="^${fatfs_hook_sym}$" '
+        $NF !~ /^(t06_|T06_ZERO_STATE$)/ && $NF !~ allow { print > "/dev/stderr"; bad = 1 }
+        END { exit bad }'; then
+        :
+    else
+        echo "$1 Rust probe contains unexpected defined global symbol (unlisted export)" >&2
+        rm -r "$work"
+        exit 1
+    fi
+    if "$arm_bin/arm-none-eabi-nm" "$work/$object" | awk -v allow="^${fatfs_hook_sym}$" '
+        $NF ~ /vna_fatfs/ && $NF !~ allow { print > "/dev/stderr"; bad = 1 }
+        END { exit bad }'; then
+        :
+    else
+        echo "$1 Rust probe contains unexpected vna_fatfs symbol" >&2
+        rm -r "$work"
+        exit 1
+    fi
+    "$arm_bin/arm-none-eabi-size" -A "$work/$object" | awk -v board="$1" -v allow="$fatfs_hook_sec" '
+        $1 ~ /^[.](text|rodata|data|bss)/ && $1 ~ allow { excluded += $2; next }
+        $1 ~ /^[.](text|rodata|data|bss)/ && $1 ~ /vna_fatfs/ {
+            print board " Rust probe contains unexpected vna_fatfs section: " $1 > "/dev/stderr"
+            bad = 1
+            next
+        }
+        $1 ~ /^\.text/ { text += $2 } $1 ~ /^\.rodata/ { rodata += $2 }
+        $1 ~ /^\.data/ { data += $2 } $1 ~ /^\.bss/ { bss += $2 }
+        END {
+            if (bad) exit 1
+            printf "%s Rust probe: text %d, rodata %d, total %d, .data %d, .bss %d (with the zeroed state); excluded vna-fatfs hooks: %d B\n",
+                board, text, rodata, text + rodata, data, bss, excluded
+        }'
+    "$arm_bin/arm-none-eabi-size" -A "$work/$object" |
+        awk -v allow="$fatfs_hook_sec" '$1 ~ /^[.](text|rodata)/ && $1 !~ allow { print $1, $2 }' > "$CARGO_TARGET_DIR/$1.rust.sections"
+    awk -v board="$1" -v sweep="$sweep_rust" -v settings="$settings_rust" '
+        { if ($1 ~ settings) t += $2; else if ($1 ~ sweep) s += $2; else a += $2 }
+        END { printf "%s Rust code and constants: state group %d, sweep group %d, settings group %d\n", board, a, s, t }' \
+        "$CARGO_TARGET_DIR/$1.rust.sections"
+    # Every static of more than 64 bytes, by section: flash constants and RAM.
+    "$arm_bin/arm-none-eabi-size" -A "$work/$object" |
+        awk -v board="$1" '$1 ~ /^[.](rodata|data|bss)/ && $2 > 64 { list = list sprintf("\n  %6d %s", $2, $1) }
+            END { printf "%s statics above 64 B:%s\n", board, list }'
+    # A zeroed state must be in .bss: it needs no initializer in flash.
+    "$arm_bin/arm-none-eabi-nm" --print-size "$work/$object" |
+        awk -v board="$1" '$4 == "T06_ZERO_STATE" { found = 1; size = strtonum("0x" $2)
+            if ($3 != "B") { print board " zeroed state is in section type " $3 > "/dev/stderr"; exit 1 }
+            printf "%s zeroed AppState: %d bytes of .bss, no flash initializer\n", board, size }
+            END { if (!found) { print board " zeroed state not found" > "/dev/stderr"; exit 1 } }'
+    if "$arm_bin/arm-none-eabi-nm" "$work/$object" | grep -Eq 'panic|4core3fmt'; then
+        echo "$1 Rust probe contains panic or formatting code" >&2
+        exit 1
+    fi
+    "$arm_bin/arm-none-eabi-nm" -u "$work/$object" | awk -v board="$1" '$2 ~ /^__aeabi/ { list = list " " $2 }
+        END { printf "%s Rust helpers:%s\n", board, list }'
+    if [ "${symbols:-}" ]; then
+        "$arm_bin/arm-none-eabi-nm" --size-sort --print-size -C "$work/$object" |
+            awk '{ printf "  %5d %s\n", strtonum("0x" $2), $4 }'
+    fi
+    rm -r "$work"
+}
+
+# The instructions of the inline load_settings in the C main.
+inline_load_settings() { # elf
+    "$arm_bin/arm-none-eabi-objdump" -d "$1" | awk '
+        /^[0-9a-f]+ <main>:$/ { inside = 1; next }
+        inside && /^[0-9a-f]+ <.*>:$/ { inside = 0 }
+        inside && /<load_default_properties>$/ && !first { first = strtonum("0x" substr($1, 1, length($1) - 1)) }
+        inside && /<plot_set_measure_mode>$/ { last = strtonum("0x" substr($1, 1, length($1) - 1)) + 4 }
+        END { if (!first || last <= first) exit 1; print last - first }'
+}
+
+group_table() { # board elf name rows
+    "$arm_bin/arm-none-eabi-nm" --print-size "$2" > "$CARGO_TARGET_DIR/$1.c.nm"
+    printf '%s %s group, bytes:\n  %-44s %6s %6s\n' "$1" "$3" "C symbols" C Rust
+    c_total=0 rust_total=0
+    while IFS=';' read -r label c_pattern rust_pattern; do
+        if [ "$c_pattern" = @main ]; then
+            c=$(inline_load_settings "$2")
+        else
+            c=$(awk -v p="$c_pattern" 'NF == 4 && $4 ~ p { n += strtonum("0x" $2) } END { print n + 0 }' "$CARGO_TARGET_DIR/$1.c.nm")
+        fi
+        rust=$(awk -v p="$rust_pattern" '$1 ~ p && !seen[$1]++ { n += $2 } END { print n + 0 }' "$CARGO_TARGET_DIR/$1.rust.sections")
+        printf '  %-44s %6d %6d\n' "$label" "$c" "$rust"
+        c_total=$((c_total + c)) rust_total=$((rust_total + rust))
+    done <<< "$4"
+    [ "$3" = settings ] && printf '  %-44s %6d %6d\n' total "$c_total" "$rust_total"
+    rm "$CARGO_TARGET_DIR/$1.c.nm"
+}
+
+sweep_table() { # board elf
+    group_table "$1" "$2" sweep "$sweep_rows"
+    group_table "$1" "$2" settings "$settings_rows"
+    rm "$CARGO_TARGET_DIR/$1.rust.sections"
+}
+
+baseline() { # board elf
+    "$arm_bin/arm-none-eabi-nm" --print-size "$2" | awk -v board="$1" -v wanted="$c_symbols" -v show="${symbols:-}" '
+        BEGIN { count = split(wanted, names, /[ \n]+/); for (i = 1; i <= count; i++) want[names[i]] = 1 }
+        NF == 4 && ($4 in want) { size = strtonum("0x" $2); total += size; found++; delete want[$4]
+            if (show) printf "  %5d %s\n", size, $4 }
+        END { for (name in want) missing = missing " " name
+            printf "%s C baseline, state group: total %d in %d symbols%s\n", board, total, found, missing ? "; not in image:" missing : "" }'
+}
+
+[ "${1:-}" = --symbols ] && symbols=1
+probe H thumbv6m-none-eabi
+baseline H "$c_h"
+sweep_table H "$c_h"
+probe H4 thumbv7em-none-eabihf h4
+baseline H4 "$c_h4"
+sweep_table H4 "$c_h4"

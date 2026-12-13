@@ -1,0 +1,11 @@
+[package]
+name = "vna-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vna-core.workspace = true
+vna-hal.workspace = true
+critical-section = { version = "1.2", features = ["std"] }

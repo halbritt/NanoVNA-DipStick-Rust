@@ -1,0 +1,19 @@
+[package]
+name = "vna-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+headless = []
+
+[dependencies]
+vna-fatfs.workspace = true
+vna-hal.workspace = true
+critical-section = "1.2"
+
+[dev-dependencies]
+critical-section = { version = "1.2", features = ["std"] }
+vna-drivers.workspace = true
+vna-sd.workspace = true

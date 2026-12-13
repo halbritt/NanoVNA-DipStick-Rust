@@ -1,0 +1,46 @@
+[package]
+name = "nanovna-h4-embassy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+description = "Embassy board package for NanoVNA-H4 (offline H4 default since M7; retained backend is the shipping fallback until M8)"
+
+[[bin]]
+name = "nanovna-h4-embassy"
+path = "src/main.rs"
+test = false
+bench = false
+
+[features]
+# Mirrors the retained H4 manifest (rust/boards/nanovna-h4/Cargo.toml:14-19)
+# so the P3 command in EMBASSY-PORT-PLAN.md M0 pulls the real vna-app.
+instrument = ["dep:vna-app"]
+# The probe link has no instrument, but src/audio.rs implements
+# vna_app::Audio unconditionally on ARM, so the crate must resolve.
+size-probe = ["dep:vna-app"]
+
+[dependencies]
+vna-app = { path = "../../crates/vna-app", optional = true }
+vna-core.workspace = true
+vna-hal.workspace = true
+vna-drivers.workspace = true
+vna-fatfs.workspace = true
+# Host-runnable Embassy crates stay unconditional so the P1 dummy-driver
+# probe (tests/p1_probe.rs) builds on the host. Pins: M0-PINS.md.
+embassy-usb = "=0.6.0"
+embassy-sync = "=0.8.0"
+embassy-futures = "=0.1.2"
+
+[target.'cfg(target_arch = "arm")'.dependencies]
+cortex-m.workspace = true
+critical-section.workspace = true
+embassy-executor = { version = "=0.10.0", features = ["platform-cortex-m", "executor-interrupt"] }
+embassy-stm32 = { version = "=0.6.0", features = ["stm32f303cc", "time-driver-tim4"] }
+embassy-time = { version = "=0.5.2", features = ["tick-hz-1_000_000"] }
+stm32-metapac = { version = "=21.0.0", features = ["stm32f303cc"] }
+cortex-m-rt = "=0.7.7"
+
+[target.'cfg(not(target_arch = "arm"))'.dev-dependencies]
+critical-section = { version = "1.2", features = ["std"] }
