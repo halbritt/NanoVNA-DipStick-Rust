@@ -44,11 +44,18 @@ def rom_recovery(image):
 class LinkedF072:
     """Execute the instrument between byte-queue transfers, sleeps and IRQs."""
 
+    instruction_budget = 2_000_000
+
     def __init__(self, image, saved_storage=None, *, rtc_backup=None):
         self.uc, self.syms = run(image, False, stop_at_instrument=True, saved_storage=saved_storage)
         if rtc_backup is not None:
             # run stopped at vna_rust_main, before startup reads BKP0R through BKP4R.
             self.uc.mem_write(RTC + 0x50, struct.pack("<5I", *rtc_backup))
+        self.init_stream()
+        self.retained_hooks()
+        self.init_panel()
+
+    def init_stream(self):
         self.bus = I2c(self.uc, 0, addresses=(0x18, 0x60))
         self.rx = bytearray()
         self.tx = bytearray()
@@ -70,6 +77,8 @@ class LinkedF072:
         clock = TIMER + 0x24
         self.uc.hook_add(UC_HOOK_MEM_READ, lambda *_: self.put(clock, self.word(clock) + 1),
                          begin=clock, end=clock)
+
+    def retained_hooks(self):
         wait = self.syms["vna_wait_for_interrupt"]
         end = min(value for value in self.syms.values() if value > wait)
         code = bytes(self.uc.mem_read(wait, end - wait))
@@ -83,6 +92,8 @@ class LinkedF072:
         for addr, name in addresses.items():
             self.uc.hook_add(UC_HOOK_CODE, self.boundary, name, begin=addr, end=addr)
         self.pending = None
+
+    def init_panel(self):
         self.band_colors = []
         self.spi = SpiDma(self.uc, self.display_exchange)
         self.put(0x40013008, 2)  # SPI_SR.TXE
@@ -177,6 +188,9 @@ class LinkedF072:
         else:
             raise AssertionError(f"firmware halted at {pc:#x}")
 
+    def disconnect(self):
+        self.uc.mem_write(self.syms["USBD1"], bytes(1))
+
     def reconnect(self):
         self.uc.mem_write(self.syms["USBD1"], b"\x04")  # USB_ACTIVE
         generation = self.syms["usb_generation"]
@@ -257,7 +271,7 @@ class LinkedF072:
         for _ in range(24000):
             self.reason = None
             pc = self.uc.reg_read(reg.UC_ARM_REG_PC)
-            self.uc.emu_start(pc | 1, FLASH, count=2_000_000)
+            self.uc.emu_start(pc | 1, FLASH, count=self.instruction_budget)
             if self.reason in ("output", "idle"):
                 return
             if self.reason == "audio":

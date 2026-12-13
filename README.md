@@ -3,12 +3,13 @@
 A fork of [HamRadioDude’s NanoVNA-DipStick](https://github.com/HamRadioDude/NanoVNA-DipStick)
 with the [NanoVNA-H Rust firmware](https://github.com/halbritt/NanoVNA-H/commit/8e4f042d8938dab16074731c707a729ac6e42dca).
 The 2.8-inch NanoVNA-H runs DipStick Lite’s portrait interface on a Rust sweep engine.
+[Embassy](rust/boards/nanovna-h-embassy/) runs the F072 USB task and initializes the board.
 Rust handles the display, storage and USB measurements. The adapted C screens,
 analyzer and fonts come from [DipStick Lite 0.15](rust/backend/dipstick/README.md).
 
 | Board | Rust DipStick status |
 | --- | --- |
-| NanoVNA-H (STM32F072) | Running on hardware. Flash readback and a calibrated 101-point USB sweep passed. |
+| NanoVNA-H (STM32F072) | Embassy is the default. The linked firmware passes Cortex-M0 tests. Hardware verification of this version is pending. |
 | NanoVNA-H4 | Planned. The [Rust H4 instrument](rust/boards/nanovna-h4-embassy/) and upstream C DipStick are separate builds. |
 | SYSJOINT NanoVNA-F V2 | Planned. The [experimental C port](NANOVNA_F_V2/) documents the hardware and LCD variants. |
 
@@ -18,7 +19,7 @@ See [upstream instructions and credits](README-DipStick.md) for those targets.
 ## Build and check the F072 image
 
 Use a full clone. The build extracts a [pinned C baseline](rust/checks/c-baseline.pin)
-and its ChibiOS archive from Git history. A ZIP download or shallow clone lacks that history.
+from Git history for the shared workspace. The Embassy image does not link ChibiOS. A ZIP download or shallow clone lacks that history.
 
 Install Git, rustup, GNU Arm Embedded 8-2018-q4-major and Python 3.11 or later
 with Unicorn 2.1.4. The [toolchain file](rust/rust-toolchain.toml) selects Rust
@@ -33,10 +34,11 @@ rust/run check-dipstick
 sha256sum "$CARGO_TARGET_DIR/dipstick-check/firmware.bin"
 ```
 
-This builds the image and checks flash, RAM, stack bounds, boot, buttons, touch,
+This builds the image and checks flash, RAM, stack usage, boot, buttons, touch,
 USB and calibration in a Cortex-M0 model. It leaves the instrument untouched.
-The initial hardware build `1.2.50-h1-ds0.15` used 79,748 of 98,304 application
-bytes. Its SHA-256 was `97a9f0164802216eee3ef8846ee60fdc71c822358ea2ffe24fd045b65f4cfabd`.
+The Embassy build `1.2.50-h1-ds0.15-e` uses 86,072 of 98,304 application bytes.
+The previous ChibiOS build `1.2.50-h1-ds0.15` remains available through
+`rust/run check-dipstick-retained`. It writes to `dipstick-retained-check/` separately.
 
 ## Using DipStick
 

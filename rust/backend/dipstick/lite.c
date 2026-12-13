@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // F072 integration of DipStick Lite 0.15. Only the main thread calls this UI.
 // Interrupts post inputs to Rust. Nothing here holds a borrow across events.
+#ifdef EMBASSY_F072
+#include "panel.h"
+#else
 #include "ch.h"
 #include "hal.h"
 #include "nanovna.h"
 #include "hardware.h"
 #include "vna_math.h"
+#endif
 #include <string.h>
 #include <stdlib.h>
 #include <stddef.h>
@@ -32,6 +36,9 @@ static const Context *ctx;
 #define measured (ctx->samples)
 #define config (*ctx->cfg)
 #define spi_buffer (ctx->pixels)
+#ifdef EMBASSY_F072
+static int battery_read(void) { int mv = battery_mv(); return mv < 100 ? -1 : mv + (int16_t)config._vbat_offset; }
+#endif
 #define get_sweep_frequency(kind) (frequency0 + (frequency1-frequency0)/2)
 extern void rust_lcd(void *, int, int, int, int, int, const pixel_t *);
 extern void rust_rotate(void *, uint8_t);
@@ -122,6 +129,7 @@ static float reactance(int i, const float *v) {
 
 // Resistive panel drive sequence from NanoVNA-D ui.c. Poll only between
 // points. A held touch must release before it can activate another row.
+#ifndef EMBASSY_F072
 static int touch_measure_y(void) {
   // drive low to high on X line (coordinates from top to bottom)
   palClearPad(GPIOB, GPIOB_XN);
@@ -163,6 +171,7 @@ static void touch_prepare_sense(void) {
   palSetPadMode(GPIOA, GPIOA_XP, PAL_MODE_OUTPUT_PUSHPULL);
 }
 
+#endif
 static uint8_t touch_step;
 static int16_t first[2];
 static bool down;

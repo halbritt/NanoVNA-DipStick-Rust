@@ -10,7 +10,7 @@ from instrument_flash import FlashModel, checksum
 from instrument_stack import scan_tone
 
 
-def panel_lite(image, archive, capture=None):
+def panel_lite(image, archive, capture=None, device=LinkedF072):
     storage = bytearray(archive)
     # Known 50 ohm calibration covering the three HF tools.
     slot = memoryview(storage)[:4252]
@@ -21,7 +21,7 @@ def panel_lite(image, archive, capture=None):
     vhf = memoryview(storage)[6144 : 6144 + 4252]
     vhf[208:-4] = slot[208:-4]
     struct.pack_into("<I", vhf, -4, checksum(vhf))
-    dev = LinkedF072(image, bytes(storage))
+    dev = device(image, bytes(storage))
     flash = FlashModel(0x08018000, bytes(storage))
     flash.install(dev.uc)
     client = NanoVNA(dev, timeout=30)
@@ -66,7 +66,7 @@ def panel_lite(image, archive, capture=None):
     dev.until_output()
     snap("menu", 0)
     assert screen.frame[:2] == bytes.fromhex("fe40")
-    dev.uc.mem_write(dev.syms["USBD1"], bytes(1))
+    dev.disconnect()
     click(push)
     assert snap("bands", 2)[7] == 5
     click(left)
@@ -173,7 +173,7 @@ def panel_lite(image, archive, capture=None):
     snap("exit", 0)
     flash.check_shadow(dev.uc)
     assert flash.storage(dev.uc)[:30720] == saved[:30720]
-    rebooted = LinkedF072(image, saved)
+    rebooted = device(image, saved)
     with NanoVNA(rebooted, timeout=30) as host:
         status = host.calibration_status()
         assert status.calibration_enabled and status.slot == 0

@@ -673,6 +673,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "nanovna-h-embassy"
+version = "0.1.0"
+dependencies = [
+ "cortex-m",
+ "cortex-m-rt",
+ "critical-section",
+ "embassy-executor",
+ "embassy-futures",
+ "embassy-stm32",
+ "embassy-sync",
+ "embassy-time",
+ "embassy-usb",
+ "portable-atomic",
+ "stm32-metapac",
+ "vna-app",
+ "vna-core",
+ "vna-drivers",
+ "vna-hal",
+]
+
+[[package]]
 name = "nanovna-h4"
 version = "0.1.0"
 dependencies = [
@@ -756,6 +777,9 @@ name = "portable-atomic"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
+dependencies = [
+ "critical-section",
+]
 
 [[package]]
 name = "proc-macro2"

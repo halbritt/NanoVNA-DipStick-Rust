@@ -271,6 +271,7 @@ impl Spi1Dma {
     /// `vna_spi_ccm_tail` SRAM bounce for the final DMA byte, so a
     /// scoped display write still overlaps its last byte with the
     /// caller's render callback.
+    #[cfg_attr(f072_headless, inline(never))]
     fn begin(&mut self, tx: *const u8, rx: *mut u8, n: usize, fill: u16) -> u8 {
         let error = self.wait();
         if error != 0 || n == 0 {
@@ -477,7 +478,7 @@ impl SpiBus for Spi1Dma {
         self.claim(chip, spi_clock::divider(mode))
     }
     fn idle_clocks(&mut self, n: usize, max_hz: u32) {
-        if let Some(divider) = spi_clock::at_most(hal::board::H4.core_hz, max_hz) {
+        if let Some(divider) = spi_clock::at_most(if cfg!(f072_headless) { hal::board::H.core_hz } else { hal::board::H4.core_hz }, max_hz) {
             self.claim(0, divider)
                 .transfer(core::ptr::null(), core::ptr::null_mut(), n, 0xFFFF);
         } else {

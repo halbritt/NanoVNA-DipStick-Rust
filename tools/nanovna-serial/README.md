@@ -4,7 +4,7 @@ This package controls the headless and DipStick Lite Rust F072 builds over the U
 binary v1 interface. Select the port assigned by your operating system
 and keep it exclusive to the client during a session.
 
-The Rust DipStick build reports `1.2.50-h1-ds0.15` by default. Its portrait
+The Rust DipStick build reports `1.2.50-h1-ds0.15-e` by default. Its portrait
 menu replaces the landscape controls described below. A host sweep returns
 to the menu and acquires fresh complex S11 and S21 samples. For a Smith
 chart on the host, open the exported Touchstone file in a compatible viewer.

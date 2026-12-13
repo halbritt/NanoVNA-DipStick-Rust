@@ -88,12 +88,21 @@ const DEADLINE_TICKS: u32 = 2000;
 const fn timings(presc: u32, scldel: u32, sdadel: u32, sclh: u32, scll: u32) -> u32 {
     (presc << 28) | (scldel << 20) | (sdadel << 16) | (sclh << 8) | scll
 }
-/// `STM32_I2C_INIT_T`, 72 MHz branch (hardware.h:70).
+// STM32_I2C_INIT_T / STM32_I2C_TIMINGR for the 48 MHz F072 and
+// 72 MHz F303. The faster timing starts after codec initialization.
+#[cfg(f072_headless)]
+pub const INIT_TIMING: u32 = timings(5, 3, 3, 3, 9);
+#[cfg(f072_headless)]
+pub const WORKING_TIMING: u32 = timings(0, 10, 10, 23, 30);
+#[cfg(not(f072_headless))]
 pub const INIT_TIMING: u32 = timings(0, 20, 20, 80, 100);
-/// `STM32_I2C_TIMINGR` at speed 900, 72 MHz branch (hardware.h:77).
+#[cfg(not(f072_headless))]
 pub const WORKING_TIMING: u32 = timings(0, 10, 10, 40, 65);
-const _: () = assert!(INIT_TIMING == 0x0154_5064);
-const _: () = assert!(WORKING_TIMING == 0x00AA_2841);
+const _: () = if cfg!(f072_headless) {
+    assert!(INIT_TIMING == 0x5033_0309 && WORKING_TIMING == 0x00AA_171E);
+} else {
+    assert!(INIT_TIMING == 0x0154_5064 && WORKING_TIMING == 0x00AA_2841);
+};
 
 fn now() -> u32 {
     crate::clock::BoardClock.now().0
@@ -337,9 +346,10 @@ pub fn init(
     use embassy_stm32::gpio::{AfType, Flex, OutputType, Pull, Speed};
     let af = AfType::output_pull(OutputType::PushPull, Speed::VeryHigh, Pull::Up);
     let mut scl = Flex::new(scl);
-    scl.set_as_af_unchecked(4, af);
+    let function = if cfg!(f072_headless) { 1 } else { 4 };
+    scl.set_as_af_unchecked(function, af);
     let mut sda = Flex::new(sda);
-    sda.set_as_af_unchecked(4, af);
+    sda.set_as_af_unchecked(function, af);
     core::mem::forget((scl, sda));
     stm32_metapac::RCC.apb1enr().modify(|w| w.set_i2c1en(true));
     set_timings(INIT_TIMING);

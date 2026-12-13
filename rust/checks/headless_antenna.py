@@ -12,7 +12,7 @@ from instrument_stack import scan_tone
 
 class Screen(DisplayRecords):
     def __init__(self, dev, width=320, height=240):
-        super().__init__(dev.uc, dev.syms, dev.spi)
+        super().__init__(dev.uc, dev.syms, dev.spi, embassy="TIM7" in dev.syms and "panel_idle" in dev.syms)
         self.width, self.height = width, height
         self.frame = bytearray(width * height * 2)
         self.regions = []

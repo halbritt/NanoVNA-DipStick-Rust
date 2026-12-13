@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "boards/nanovna-h", "boards/nanovna-h4", "boards/nanovna-h4-embassy"]
+members = ["crates/*", "boards/nanovna-h", "boards/nanovna-h4", "boards/nanovna-h4-embassy", "boards/nanovna-h-embassy"]
 default-members = ["crates/vna-core", "crates/vna-hal", "crates/vna-drivers", "crates/vna-fatfs"]
 
 [workspace.package]

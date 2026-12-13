@@ -71,7 +71,7 @@ pub(crate) fn init_spi_bus_pins() {
     enable_clock(GPIOB);
     for &pin in [3u8, 4, 5].iter() {
         set_pad(GPIOB, pin, true);
-        set_mode(GPIOB, pin, 2, 1, Some(5), 3);
+        set_mode(GPIOB, pin, 2, 1, Some(if cfg!(f072_headless) { 0 } else { 5 }), 3);
     }
     for &pin in [6u8, 7, 11].iter() {
         set_pad(GPIOB, pin, true);

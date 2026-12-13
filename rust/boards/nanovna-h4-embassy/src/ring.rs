@@ -36,6 +36,7 @@ pub const MAX_COPY_CHUNK: usize = 128;
 /// distinguish full (`head - tail == N`) from empty (difference 0)
 /// without wasting a slot. `N` must be a nonzero power of two; the
 /// transport sizes are 64 and 128 (plan lines 145 and 224).
+#[repr(C)]
 pub struct Ring<const N: usize> {
     bytes: [AtomicU8; N],
     /// Next write position. Written only by the producer end.

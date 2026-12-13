@@ -14,10 +14,10 @@ This is a downstream integration with the NanoVNA-H Rust firmware.
   `dt_fonts.c` and `dt_fonts.h` are the original generated files. The linker
   drops unused fonts. Neither the SD stack nor the optional Smith view is enabled.
 * `lite.c` adapts the F072 touch pin sequence from NanoVNA-D's `ui.c` and
-  drives the screens one event at a time. The retained ADC, ChibiOS,
-  `vna_math.c` and `chprintf.c` come from the Rust build's verified C baseline.
-  `lite_printf.c` gives the latter a distinct object name from ChibiOS's
-  stream formatter.
+  drives the screens one event at a time. The [Embassy board](../../boards/nanovna-h-embassy/)
+  supplies the ADC, touch GPIO and math functions through `panel.h`.
+  `format.c` handles the limited numeric formats the screens use. Only
+  the older retained target uses ChibiOS, `vna_math.c` and `chprintf.c`.
 * `rust/boards/nanovna-h/dipstick.rs` owns the main-thread interface.
   A single synchronous event lends the UI pointers to Rust's existing
   properties, settings, sample rows and LCD workspace. C releases access
@@ -37,11 +37,9 @@ This is a downstream integration with the NanoVNA-H Rust firmware.
 
 ## Checking the build
 
-From the repository root run `rust/run check-dipstick` with the same ARM
-toolchain and `BOOT_PYTHON` as `check-headless`. This builds both release
-and debug-symbol images and checks the release image's flash layout, stack
-bounds, bootloader handoff, framed USB, calibration, GPIO rocker and touch ADC
-paths. `rust/checks/dipstick.py` also accepts an ELF and an existing output
-directory to save LCD transfers as 240 by 320 big-endian RGB565 frames.
-The linked tests model RF samples and hardware timing. Real calibration
-accuracy and physical screen alignment require a bench check.
+Run `rust/run check-dipstick` with the ARM toolchain and `BOOT_PYTHON`
+described in the [build instructions](../../../README.md). The Cortex-M0 model
+runs the release firmware from reset and checks bootloader handoff, framed
+USB at the ring buffers, sweep data, calibration, GPIO rocker, touch ADC
+and LCD transfers. It measures stack use for the tested paths. Actual
+screen alignment, USB enumeration and RF accuracy require a bench check.

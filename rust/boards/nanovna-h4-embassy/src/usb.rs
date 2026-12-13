@@ -24,7 +24,10 @@
 //! (`rust/backend/board_glue.c:146-163`), including its
 //! generation-change early exit (board_glue.c:151).
 
+#[cfg(target_has_atomic = "32")]
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+#[cfg(not(target_has_atomic = "32"))]
+use portable_atomic::{AtomicBool, AtomicU32, Ordering};
 
 use embassy_usb::Handler;
 use vna_hal as hal;
@@ -212,7 +215,7 @@ pub fn device_config(serial: &'static str) -> embassy_usb::Config<'static> {
     config.self_powered = true;
     config.max_power = 500;
     config.manufacturer = Some("nanovna.com");
-    config.product = Some("NanoVNA-H4");
+    config.product = Some(if cfg!(f072_headless) { "NanoVNA-H" } else { "NanoVNA-H4" });
     config.serial_number = Some(serial);
     config
 }

@@ -34,8 +34,13 @@ const KEY1: u32 = 0x4567_0123;
 const KEY2: u32 = 0xCDEF_89AB;
 
 /// Saved-data window (link_f303.x flash7) and whole device window.
-const SAVED: core::ops::Range<u32> = 0x0802_3800..0x0804_0000;
-const WHOLE: core::ops::Range<u32> = 0x0800_0000..0x0804_0000;
+const STORAGE: hal::board::Storage = if cfg!(f072_headless) {
+    hal::board::H.storage
+} else {
+    hal::board::H4.storage
+};
+const SAVED: core::ops::Range<u32> = STORAGE.start..STORAGE.flash_end;
+const WHOLE: core::ops::Range<u32> = 0x0800_0000..SAVED.end;
 /// F303 page size (`flash.c` FLASH_PAGESIZE; retained erase validates
 /// page alignment in peripherals.rs:238-241).
 const PAGE: u32 = 2048;

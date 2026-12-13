@@ -14,7 +14,7 @@ h4=thumbv7em-none-eabihf
 checks/c-baseline >/dev/null
 
 host_test() {
-    cargo test --locked --workspace --exclude nanovna-h --exclude nanovna-h4 --exclude nanovna-h4-embassy
+    cargo test --locked --workspace --exclude nanovna-h --exclude nanovna-h4 --exclude nanovna-h4-embassy --exclude nanovna-h-embassy
 }
 
 size_probes() {
@@ -426,14 +426,28 @@ check_embassy() {
 case "${1:-}" in
     test) host_test ;;
     build-h) build "$h" nanovna-h ;;
-    build-headless|check-headless|build-dipstick|check-dipstick)
+    build-dipstick|check-dipstick)
+        export VERSION=${VERSION:-1.2.50-h1-ds0.15-e}
+        build "$h" nanovna-h-embassy
+        image="$CARGO_TARGET_DIR/$h/release/nanovna-h-embassy"
+        out="$CARGO_TARGET_DIR/dipstick-check"
+        mkdir -p "$out"
+        "$arm_bin/arm-none-eabi-objcopy" -O binary "$image" "$out/firmware.bin"
+        "$arm_bin/arm-none-eabi-size" "$image"
+        sha256sum "$out/firmware.bin"
+        [[ $1 == check-* ]] || exit 0
+        PYTHONPATH="${HEADLESS_PYTHON_SRC:-../tools/nanovna-serial/src}${PYTHONPATH:+:$PYTHONPATH}" \
+            "${BOOT_PYTHON:-python3}" -B checks/embassy_f072.py "$image"
+        ;;
+    build-headless|check-headless|build-dipstick-retained|check-dipstick-retained)
         panel=${1#*-}
+        panel=${panel%-retained}
         if [[ $panel == dipstick ]]; then
             export VERSION=${VERSION:-1.2.50-h1-ds0.15}
         fi
         build_panel
         [[ $1 == check-* ]] || exit 0
-        out="$CARGO_TARGET_DIR/$panel-check"
+        out="$CARGO_TARGET_DIR/${1#*-}-check"
         CARGO_PROFILE_RELEASE_DEBUG=2 build_panel --target-dir "$out/dwarf"
         image="$CARGO_TARGET_DIR/$h/release/nanovna-h"
         dwarf="$out/dwarf/$h/release/nanovna-h"
@@ -508,5 +522,5 @@ PYMAP
     # fallback until M8; check-embassy alone runs only the second half.
     check) checks/c-source-guard; checks/matrix; host_test; size_probes; sizes; checks/instrument-images; check_embassy ;;
     check-embassy) check_embassy ;;
-    *) echo "usage: rust/run {test|build-h|build-headless|check-headless|build-dipstick|check-dipstick|build-h4|build-h4-embassy|size|size-probes|e1|e1-h4|plain|stack|boundary|transport|negative|negative-embassy|boot|instrument|matrix|usb-p1|check|check-embassy}" >&2; exit 2 ;;
+    *) echo "usage: rust/run {test|build-h|build-headless|check-headless|build-dipstick|check-dipstick|build-dipstick-retained|check-dipstick-retained|build-h4|build-h4-embassy|size|size-probes|e1|e1-h4|plain|stack|boundary|transport|negative|negative-embassy|boot|instrument|matrix|usb-p1|check|check-embassy}" >&2; exit 2 ;;
 esac

@@ -71,11 +71,11 @@ injects one late callback, and restores delivery through the actual IRQ.
 
 ## DipStick Lite on the F072
 
-`rust/run build-dipstick` builds the portrait F072 instrument with the
+`rust/run build-dipstick` builds the portrait [F072 Embassy instrument](boards/nanovna-h-embassy/) with the
 DipStick Lite 0.15 frontend and the Rust sweep engine. `rust/run check-dipstick`
 also checks the linked firmware in the Cortex-M0 model and writes the raw
 image at `$CARGO_TARGET_DIR/dipstick-check/firmware.bin`. The default USB
-version is `1.2.50-h1-ds0.15`. This variant replaces the small landscape
+version is `1.2.50-h1-ds0.15-e`. This variant replaces the small landscape
 pages described below. The two builds share the original five-slot layout,
 98,304-byte application area and binary USB protocol.
 
