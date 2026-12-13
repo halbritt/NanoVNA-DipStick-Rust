@@ -9,3 +9,14 @@ python
 TAGS
 .emacs-dirvars
 *png
+
+# Rust build scripts, host checks and USB tools are source files.
+!/rust/**/build.rs
+!/tests/**/*.py
+!/tests/**/build*.sh
+!/rust/**/*.py
+!/tools/nanovna-serial/**/*.py
+!/docs/rust-port/*.png
+__pycache__/
+*.egg-info/
+.venv/
