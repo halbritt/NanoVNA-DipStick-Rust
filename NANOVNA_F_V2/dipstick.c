@@ -676,7 +676,11 @@ int main(void) {
   touch_init();
   fill(0, 0, LCD_W, LCD_H, C_BG);
   if (!xtal) stop("Clock crystal not running", "DipStick cannot measure without it.");
+#ifdef DT_EMBASSY
+  text(LCD_W / 2, 380, &dt_font_big, C_ACCENT, C_BG, 1, "DipStick Rust " DT_RUST_VERSION);
+#else
   text(LCD_W / 2, 380, &dt_font_big, C_ACCENT, C_BG, 1, "DipStick");
+#endif
 #ifdef DT_EMBASSY
 }
 void fv_ui_init(void *context, int rf) {

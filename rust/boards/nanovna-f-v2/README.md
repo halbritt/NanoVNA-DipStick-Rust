@@ -5,6 +5,17 @@ Rev.D unit passed the [boot and USB sweep checks](#hardware-check). Panel
 operation and RF accuracy still need hands-on verification. Do not install
 this image on Rev.C, F V3, H4, NanoVNA V2 or the original F.
 
+## Identifying the firmware
+
+The F V2 Rust port uses its own version series, starting at **Rust 0.1.0**.
+The original upstream C firmware uses **V0.17**. Earlier Embassy builds
+reported 0.17 and 0.17.1 before the fork adopted independent numbering.
+
+The board package version in [Cargo.toml](Cargo.toml) determines the boot
+label, Settings → About, USB version reply and output filename. For example,
+the first independently numbered build reports
+`FV2-RevD-Rust-0.1.0 Embassy S21-raw` over USB.
+
 ## Build and check
 
 Run `rust/boards/nanovna-f-v2/check` from the repository root. It needs
@@ -19,7 +30,7 @@ interpreter with Unicorn 2.1.4. The first build fetches the pinned
 [Artery library](https://github.com/ArteryTek/AT32F403A_407_Firmware_Library/tree/ff2e35beda7d96421754dc7c990cc53cd9e50fc9)
 with a SHA-256 check. The board has a separate Cargo lockfile and time base.
 
-The output is `NanoVNA-FV2-RevD-Embassy.bin` under CARGO_TARGET_DIR,
+The output is `NanoVNA-FV2-RevD-Rust-0.1.0.bin` under CARGO_TARGET_DIR,
 which defaults to `~/.cache/build/nanovna-dipstick/fv2-embassy`. The checker
 builds without writing to any instrument. It checks the initial stack, the
 reset and interrupt vectors, the image extent and a 16 KiB minimum stack
@@ -32,9 +43,9 @@ CDC packets. It checks menu construction, center-button navigation, modal
 calibration, a 101-point sweep from 50 kHz to 3 GHz and a second run with
 a 201-point calibration fixture. Simulated data cannot validate the RF path.
 
-## Touch and menu updates in 0.17.1
+## Touch and menu updates
 
-A tap now updates the screen as soon as the controller confirms contact.
+Since the earlier Embassy 0.17.1 build, a tap updates the screen as soon as the controller confirms contact.
 The foreground loop watches for release while continuing to run. A held
 finger cannot select another row on the new screen. The middle key still
 selects on release and goes back after a half-second hold.
@@ -106,7 +117,7 @@ product string and bounds class requests to the command buffer.
 2. Copy the checked Rev.D binary to the root as `update.bin`. Sync and
    verify the file before ejecting the drive.
 3. Switch off and back on with all keys released. Leave power on during
-   installation. Check Settings → About for **F V2 Rust/Embassy V0.17.1**.
+   installation. Check Settings → About for **F V2 Rust 0.1.0**.
    To restore the earlier C build, repeat with its Rev.D binary.
 4. Confirm USB CDC (2e3c:5740) and the reported firmware version before
    using the [serial client](../../../tools/nanovna-serial/). Check rocker

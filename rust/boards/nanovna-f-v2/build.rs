@@ -79,6 +79,10 @@ fn main() {
     ] {
         let obj = out.join(source.file_name().unwrap()).with_extension("o");
         let mut cc = Command::new("arm-none-eabi-gcc");
+        cc.arg(format!(
+            "-DDT_RUST_VERSION=\"{}\"",
+            env!("CARGO_PKG_VERSION")
+        ));
         cc.args(flags).args([
             "-std=gnu11",
             "-O2",

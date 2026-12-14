@@ -28,7 +28,8 @@ cargo test --locked
 target=thumbv7em-none-eabihf
 cargo build --locked --release --target "$target"
 elf="$CARGO_TARGET_DIR/$target/release/nanovna-f-v2"
-out="$CARGO_TARGET_DIR/NanoVNA-FV2-RevD-Embassy.bin"
+version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+out="$CARGO_TARGET_DIR/NanoVNA-FV2-RevD-Rust-$version.bin"
 arm-none-eabi-size "$elf"
 arm-none-eabi-objcopy -O binary "$elf" "$out"
 python3 verify.py "$elf" "$out"

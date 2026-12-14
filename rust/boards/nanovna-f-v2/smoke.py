@@ -10,6 +10,7 @@ import math
 import struct
 import subprocess
 import sys
+import tomllib
 from unicorn import (
     Uc,
     UC_ARCH_ARM,
@@ -267,10 +268,15 @@ assert get(0xE000ED08) == 0x08010000 and get(0xE000E014) == 167999
 assert get(0x40020014) == ring
 print("Linked boot reached DipStick menu with SysTick, ADC DMA and CDC enabled.")
 (hello,) = exchange(Message.HELLO, 1)
-assert (
-    hello.kind == Message.HELLO_REPLY
-    and b"FV2-RevD-Embassy-0.17.1 S21-raw" in hello.payload
-)
+version = tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"]
+assert Path(image).name == f"NanoVNA-FV2-RevD-Rust-{version}.bin"
+assert f"DipStick Rust {version}".encode() + b"\0" in raw
+about = bytes(uc.mem_read(symbols["dt_fv2_about"], 56)).split(b"\0", 1)[0]
+lcd = uc.mem_read(symbols["lcd_id"], 3).hex().upper()
+assert about == f"F V2 Rust {version} \x80 LCD {lcd}".encode("latin1"), about
+assert hello.kind == Message.HELLO_REPLY
+assert hello.payload[2:] == f"FV2-RevD-Rust-{version} Embassy S21-raw".encode()
+print(f"Rust {version} matches the boot screen, About, USB and filename.")
 frames = exchange(Message.SWEEP, 2, struct.pack("<IIH", 50000, 3000000000, 101))
 assert frames[-1].kind == Message.DONE, frames
 samples = []

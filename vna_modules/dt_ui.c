@@ -90,8 +90,8 @@ enum { A_SMITH, A_RX, A_COAXT, A_COUNT };   // the SWR Chart is on the main menu
 #define DT_FV2_NAME "NanoVNA-F port "
 #elif defined(DT_EMBASSY)
 #undef DT_FV2_VERSION
-#define DT_FV2_VERSION "V0.17.1"
-#define DT_FV2_NAME "F V2 Rust/Embassy "
+#define DT_FV2_VERSION DT_RUST_VERSION
+#define DT_FV2_NAME "F V2 Rust "
 #elif defined(DT_FV2_REVC)
 #define DT_FV2_NAME "NanoVNA-F V2 Rev.C "
 #else
@@ -106,6 +106,8 @@ static char dt_fv2_about[56];
 static char dt_owner[DT_OWNER_MAX + 1];   // "" = none
 static void dt_fv2_set_lcd(const uint8_t id[3]) {
   static const char base[] = DT_FV2_VERSION " \x80 LCD ", hex[] = "0123456789ABCDEF";
+  _Static_assert(sizeof(DT_FV2_NAME) - 1 + sizeof(base) + 6 <= sizeof(dt_fv2_about),
+                 "About line exceeds its buffer");
   char *q = dt_fv2_about;
   for (const char *b = DT_FV2_NAME; *b;) *q++ = *b++;
   for (const char *b = base; *b;) *q++ = *b++;

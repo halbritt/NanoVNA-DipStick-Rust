@@ -11,7 +11,7 @@ analyzer and fonts come from [DipStick Lite 0.15](rust/backend/dipstick/README.m
 | --- | --- |
 | NanoVNA-H (STM32F072) | Embassy is the default. Verified on hardware with a calibrated 101-point USB sweep. See [test results](rust/boards/nanovna-h-embassy/#hardware-check). |
 | NanoVNA-H4 | Planned. The [Rust H4 instrument](rust/boards/nanovna-h4-embassy/) and upstream C DipStick are separate builds. |
-| SYSJOINT NanoVNA-F V2 | [Rev.D Embassy firmware](rust/boards/nanovna-f-v2/) with the DipStick V0.17 UI and USB S11/S21. Verified boot and six [USB sweeps on hardware](rust/boards/nanovna-f-v2/#hardware-check). |
+| SYSJOINT NanoVNA-F V2 | [Rev.D Rust 0.1.0](rust/boards/nanovna-f-v2/) runs on Embassy with the upstream DipStick V0.17 UI and USB S11/S21. The earlier Embassy build passed boot and six [USB sweeps on hardware](rust/boards/nanovna-f-v2/#hardware-check). |
 
 **Use the F072 image only on the NanoVNA-H.** The root Makefile builds upstream C firmware.
 See [upstream instructions and credits](README-DipStick.md) for those targets.
